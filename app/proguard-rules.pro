@@ -1,0 +1,1 @@
+-keep class studio.hanjul.writing.Studio { public <init>(android.app.Application); }
