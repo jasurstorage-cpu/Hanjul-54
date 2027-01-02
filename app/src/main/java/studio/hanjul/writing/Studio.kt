@@ -16,7 +16,7 @@ private fun Work.encode() = JSONObject().apply {
     put("plan",plan); put("parent",parent)
     put("aiFirst",aiFirst); put("aiRevision",aiRevision); put("reviewedText",reviewedText)
     put("targetTitle",targetTitle);put("targetQuestion",targetQuestion);put("targetCue",targetCue);put("targetSkill",targetSkill)
-    put("excluded",excluded);put("picks",picks); put("writing",writing); put("checked",checked)
+    put("ignoredNotes",ignoredNotes);put("excluded",excluded);put("picks",picks); put("writing",writing); put("checked",checked)
 }.toString()
 
 private fun decode(s:String) = JSONObject(s).run {
@@ -28,13 +28,34 @@ private fun decode(s:String) = JSONObject(s).run {
         if(isNull("day")) null else getLong("day"),optLong("deadline"),optBoolean("timed"),
         optString("plan"),optString("parent"),optString("picks"),optBoolean("writing",true),optBoolean("checked"),optString("aiFirst"),optString("aiRevision"),optString("reviewedText"),
         optString("targetTitle"),optString("targetQuestion"),optString("targetCue"),optString("targetSkill"),optBoolean("excluded"),
-        optJSONObject("paper")?.let(Manuscript::decode))
+        optJSONObject("paper")?.let(Manuscript::decode),optInt("ignoredNotes"))
 }
 
-enum class Sheet { SETTINGS, DAY, HINT, REMOVE, TIMER, GOAL, CONFIRM, AI_SETTINGS, SKILL, WORKSHOP }
+enum class Sheet { DAY, HINT, REMOVE, TIMER, GOAL, CONFIRM, AI_SETTINGS, SKILL, WORKSHOP }
 
 class Studio(app:Application): AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("writing_v1",0)
+    var darkPaper by mutableStateOf(prefs.getBoolean("darkPaper",false))
+        private set
+    var reduceMotion by mutableStateOf(prefs.getBoolean("reduceMotion",false))
+        private set
+    fun setMotionReduced(reduced:Boolean){
+        reduceMotion=reduced
+        prefs.edit().putBoolean("reduceMotion",reduced).apply()
+    }
+    var writingSize by mutableIntStateOf(prefs.getInt("writingSize",19).coerceIn(17,22))
+        private set
+    fun appearance(dark:Boolean){
+        darkPaper=dark
+        prefs.edit().putBoolean("darkPaper",dark).apply()
+    }
+    fun resizeText(size:Int){
+        writingSize=size.coerceIn(17,22)
+        prefs.edit().putInt("writingSize",writingSize).apply()
+    }
+    var displayName by mutableStateOf(prefs.getString("name","").orEmpty())
+        private set
+    fun rename(s:String){displayName=s.take(32);prefs.edit().putString("name",displayName).apply()}
     var goal by mutableIntStateOf(prefs.getInt("goal",1).coerceIn(1,5))
         private set
     var tab by mutableIntStateOf(0)
@@ -67,10 +88,26 @@ class Studio(app:Application): AndroidViewModel(app) {
     val coach by derivedStateOf { coaching(entries.values.toList(),today) }
     private val writes = mutableMapOf<String,Job>()
 
+    var settings by mutableStateOf(false)
+    var welcome by mutableStateOf(prefs.all.isEmpty() && !keyReady && words.records.isEmpty() && words.favorites.isEmpty())
+        private set
+    fun showWelcome(){welcome=true}
+    fun closeWelcome(){
+        welcome=false
+        if(!prefs.contains("introduced"))prefs.edit().putBoolean("introduced",true).apply()
+    }
+    fun quickStart(diagnostic:Boolean){
+        closeWelcome()
+        settings=false
+        tab=0
+        if(diagnostic)start(Mode.ESSAY,diagnosticIndex,30) else choose(0)
+    }
+
     init {
         prefs.all.filterKeys { it.startsWith("entry:") }.values.forEach { value ->
             runCatching { decode(value as String) }.onFailure { android.util.Log.w("HanJul", "Could not load entry", it) }.getOrNull()?.let { entries[it.id]=it }
         }
+        if(!welcome)closeWelcome()
         val keep=entries.values.flatMap{it.paper?.pages.orEmpty()}.map{it.id}.toSet()
         viewModelScope.launch(Dispatchers.IO){photos.cleanup(keep)}
         tick()
@@ -80,6 +117,7 @@ class Studio(app:Application): AndroidViewModel(app) {
         training=value
         prefs.edit().putString("training",value).apply()
     }
+    fun openConnection(){aiError="";sheet=Sheet.AI_SETTINGS}
     fun configure(key:String,model:String) {
         if(busy!=null)return
         if(model.isNotBlank() && !model.removePrefix("models/").matches(Regex("gemini-[a-zA-Z0-9.\\-]{1,100}"))) {
@@ -98,7 +136,14 @@ class Studio(app:Application): AndroidViewModel(app) {
             finally{busy=null}
         }
     }
-    fun removeKey(){if(busy==null){vault.clear();keyReady=false;aiError=""}}
+    fun removeKey(){
+        if(busy!=null)return
+        vault.clear()
+        keyReady=false
+        modelName=""
+        prefs.edit().remove("gemini_model").apply()
+        aiError=""
+    }
     private fun launchAI(id:String,block:suspend ()->Unit){
         if(busy!=null)return
         if(!keyReady){sheet=Sheet.AI_SETTINGS;return}
@@ -117,12 +162,15 @@ class Studio(app:Application): AndroidViewModel(app) {
         if(!hasKorean(source))return
         if(source.length>12000){aiError="Для проверки сократи текст до 12 000 символов.";return}
         launchAI(w.id){
-            val prior=if(revision)w.firstReview() else null
-            val prompt=withContext(Dispatchers.Default){reviewPrompt(w,source,prior)}
+            val prior=if(revision)w.learningReview() else null
+            val past=if(w.essayTask())progress.all.filter{it.id!=w.id && it.time<w.time} else emptyList()
+            val prompt=withContext(Dispatchers.Default){
+                reviewPrompt(w,source,prior,if(past.isEmpty())emptySet() else wordHistory(past).errors.keys)
+            }
             val response=gemini.generate(prompt,modelName,responseShape(w,prior))
-            val raw=withContext(Dispatchers.Default){validatedReview(response,w,source,prior)}
+            val raw=withContext(Dispatchers.Default){checkedReview(response,w,source,prior)}
             val latest=entries[w.id] ?: return@launchAI
-            if(revision && latest.text!=source){aiError="Текст изменился. Проверь новую версию.";return@launchAI}
+            if(revision && (latest.text!=source || latest.ignoredNotes!=w.ignoredNotes || latest.aiFirst!=w.aiFirst)){aiError="Текст изменился. Проверь новую версию.";return@launchAI}
             if(!revision && (latest.first ?: latest.text)!=source)return@launchAI
             save(if(revision)latest.copy(aiRevision=raw,reviewedText=source) else latest.copy(aiFirst=raw))
         }
@@ -140,9 +188,9 @@ class Studio(app:Application): AndroidViewModel(app) {
             addTarget(task,parent,canOpen)
         }
     }
-    fun newPaper(){
+    fun newPaper(topic:Int?=null){
         aiError=""
-        val w=Work(UUID.randomUUID().toString(),Mode.ESSAY,parent="hand8",time=System.currentTimeMillis(),paper=Manuscript())
+        val w=Work(UUID.randomUUID().toString(),Mode.ESSAY,index=topic ?: 0,parent="hand8",time=System.currentTimeMillis(),paper=Manuscript(step=if(topic==null)0 else 1))
         save(w)
         open(w.id)
     }
@@ -191,7 +239,7 @@ class Studio(app:Application): AndroidViewModel(app) {
         if(w.paper==null || !w.reviewing || busy!=null)return
         aiError=""
         save(w.copy(text=w.first ?: return,first=null,aiFirst="",aiRevision="",reviewedText="",
-            excluded=false,time=System.currentTimeMillis()))
+            ignoredNotes=0,excluded=false,time=System.currentTimeMillis()))
     }
     fun confirmPaper(){
         val w=current ?: return
@@ -200,6 +248,7 @@ class Studio(app:Application): AndroidViewModel(app) {
 
     fun importText(text:String){
         if(!hasKorean(text) || text.length>12000)return
+        closeWelcome();settings=false
         val work=Work(UUID.randomUUID().toString(),Mode.FREE,text=text,time=System.currentTimeMillis())
         save(work)
         open(work.id)

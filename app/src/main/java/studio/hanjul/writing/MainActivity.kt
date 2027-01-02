@@ -9,6 +9,7 @@ import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.*
@@ -53,42 +54,61 @@ class MainActivity:ComponentActivity() {
 }
 
 @Composable fun App(vm:Studio) {
-    val c=apricot
+    val c=if(vm.darkPaper)coal else cream
+    val view=androidx.compose.ui.platform.LocalView.current
+    val window=(view.context as? android.app.Activity)?.window
+    if(window!=null)SideEffect{
+        val bars=androidx.core.view.WindowCompat.getInsetsController(window,view)
+        bars.isAppearanceLightStatusBars=!c.dark
+        bars.isAppearanceLightNavigationBars=!c.dark
+    }
     val work=vm.current
     val p=if(work==null || vm.sheet==Sheet.DAY) vm.progress else null
-    val scrolls=List(4) {rememberScrollState()}
+    val scrolls=List(7) {rememberScrollState()}
     LaunchedEffect(vm.tab,vm.active) { if(vm.active==null && vm.tab==0) scrolls[0].scrollTo(0) }
     LaunchedEffect(vm) { while(true) {vm.tick();delay(if((vm.current?.deadline ?: 0)>0) 500L else 5000L)} }
-    BackHandler(vm.sheet!=null || work!=null || vm.tab!=0) {
-        when {vm.sheet!=null -> vm.sheet=null; work!=null -> vm.back();vm.tab==4 && vm.words.current!=null -> vm.words.current=null;else -> vm.tab=0}
+    BackHandler(vm.settings || vm.welcome || vm.sheet!=null || work!=null || vm.tab!=0) {
+        when {vm.sheet!=null -> vm.sheet=null; work!=null -> vm.back();vm.welcome -> vm.closeWelcome();vm.settings -> vm.settings=false;vm.tab==4 && vm.words.current!=null -> vm.words.current=null;vm.tab in listOf(1,2,4) -> vm.tab=5;vm.tab==3 -> vm.tab=6;else -> vm.tab=0}
     }
-    CompositionLocalProvider(LocalPalette provides c) {
-        MaterialTheme(colorScheme=lightColorScheme(primary=c.accent,onPrimary=Color.White,surface=c.paper,
-            background=c.base,onSurface=c.ink,onBackground=c.ink,onSurfaceVariant=c.dim,outline=c.dim,
-            secondaryContainer=c.soft,onSecondaryContainer=c.ink,surfaceContainer=c.paper)) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.base,c.base,c.paper.copy(alpha=.88f)))).safeDrawingPadding(),
+    CompositionLocalProvider(LocalMotion provides !vm.reduceMotion,LocalPalette provides c,LocalWritingSize provides vm.writingSize){
+        MaterialTheme(colorScheme=c.scheme(),shapes=Shapes(small=RoundedCornerShape(14.dp),medium=RoundedCornerShape(18.dp),large=RoundedCornerShape(24.dp))){
+            Box(Modifier.fillMaxSize().background(c.base).safeDrawingPadding()
+                .paperEnter(when {
+                    work!=null -> work.id
+                    vm.welcome -> "welcome"
+                    vm.settings -> if(c.dark)"settingsDark" else "settingsLight"
+                    else -> "main"
+                }),
                 contentAlignment=Alignment.TopCenter) {
                 if(work!=null) key(work.id) { Editor(vm,work) }
+                else if(vm.welcome) Welcome(vm)
+                else if(vm.settings) PreferencesPage(vm)
                 else Column(Modifier.widthIn(max=620.dp).fillMaxSize()) {
-                    if(vm.tab==4)Lexicon(vm,p!!,Modifier.weight(1f))
-                    else if(vm.tab==3)Journal(vm,p!!,Modifier.weight(1f))
-                    else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scrolls[vm.tab])
-                        .padding(horizontal=20.dp,vertical=8.dp)) {
+                    val content = Modifier.weight(1f).paperEnter(vm.tab, initial=false)
+                    if(vm.tab==4)Lexicon(vm,p!!,content)
+                    else if(vm.tab==3)Journal(vm,p!!,content)
+                    else Column(content.fillMaxWidth().verticalScroll(scrolls[vm.tab])
+                        .padding(horizontal=if(vm.tab==0)0.dp else 18.dp,vertical=8.dp)) {
+                        if(vm.tab!=0)Garland()
                         when(vm.tab) {
-                            0 -> if(vm.training=="guided") Home(vm,p!!) else CoachHome(vm,p!!)
+                            0 -> Today(vm,p!!)
+                            5 -> PracticeHub(vm,p!!)
+                            6 -> CoachHome(vm,p!!)
                             1 -> Course(vm,p!!)
                             2 -> WritePage(vm)
                             else -> Unit
                         }
                     }
                     DividerLine()
-                    Row(Modifier.fillMaxWidth().background(c.paper.copy(.7f))) {
-                        listOf("Сегодня","Курс","Писать","Тетрадь","Лексика").forEachIndexed { i,label ->
-                            val chosen=vm.tab==i
-                            val color=if(chosen) c.accent else c.dim
-                            Column(Modifier.weight(1f).semantics{selected=chosen}.clickable(role=Role.Tab){if(vm.tab==4 && i==4)vm.words.current=null;vm.tab=i}
-                                .padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                                Glyph(listOf("home","book","pen","note","lex")[i],22,color,chosen && i==0)
+                    Row(Modifier.fillMaxWidth().background(c.base).selectableGroup().padding(horizontal=6.dp)) {
+                        listOf(0 to "Сегодня",5 to "Практика",6 to "Прогресс").forEachIndexed { index,(i,label) ->
+                            val chosen=when(vm.tab){1,2,4->5;3->6;else->vm.tab}==i
+                            val color=if(chosen)c.onAccent else c.dim
+                            Column(Modifier.weight(1f).paperTab(chosen, bottom=true){
+                                if(vm.tab==4)vm.words.current=null
+                                vm.tab=i
+                            }.heightIn(min=48.dp).padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                                Glyph(listOf("home","pen","chart")[index],19,color,chosen && i==0)
                                 Gap(3)
                                 Label(label,12,true,color=color)
                             }
@@ -105,12 +125,12 @@ class MainActivity:ComponentActivity() {
     Gap(10);Label(title,32,true);Gap(5);Label(desc,15,color=paint.dim);Gap(8)
 }
 @Composable fun Course(vm:Studio,p:Progress) {
-    PageIntro("Курс","От первой фразы до эссе. В конце каждой главы — самостоятельная работа.")
+    PageIntro("Уроки","От первой фразы до эссе. В конце каждой главы — самостоятельная работа.")
     Gap(10)
-    Label("Пройдено  "+p.course.size+" / "+lessons.size,15,true)
+    SectionTag("Пройдено  "+p.course.size+" / "+lessons.size)
     Gap(7)
     Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(paint.hair)){
-        Box(Modifier.fillMaxWidth(p.course.size.toFloat()/lessons.size).fillMaxHeight().background(paint.accent))
+        Box(Modifier.paperFill(p.course.size.toFloat()/lessons.size).fillMaxHeight().background(paint.gold))
     }
     if(p.due!=null) {
         Gap(14)
@@ -129,7 +149,7 @@ class MainActivity:ComponentActivity() {
             "$count / 8   ·   "+if(expanded)"Свернуть" else "Открыть",count==8) {
             vm.chapter=if(expanded) 12 else chapter
         }
-        if(expanded) Paper {
+        if(expanded) Paper(Modifier.paperEnter(chapter)) {
             for(i in chapter*8 until chapter*8+8) {
                 val l=lessons[i]
                 val draft=p.all.any{it.mode==Mode.COURSE && it.index==i && !it.submitted && it.hasContent}
@@ -143,12 +163,15 @@ class MainActivity:ComponentActivity() {
     Gap(20);Action("Попробовать эссе"){vm.tab=2};Gap(10)
 }
 @Composable fun WritePage(vm:Studio){
-    PageIntro("Писать","Свободный текст или тренировка задания 54 на авторской теме.")
+    PageIntro("Написать текст","Свободный текст или тренировка задания 54 на авторской теме.")
     Gap()
-    Action("Рукописное эссе"){vm.newPaper()}
-    Gap(7);Label("Камера или галерея · 원고지 и обычная бумага",14,color=paint.dim)
-    Gap(12);Action("Свободное письмо",secondary=true){vm.start(Mode.FREE)}
-    Gap(8);Action("Мастерская письма",secondary=true){vm.sheet=Sheet.WORKSHOP}
+    Paper{
+        Tile("note","Рукописное эссе","Камера или галерея · 원고지"){vm.newPaper()}
+        DividerLine()
+        Tile("pen","Свободное письмо","Свой текст без таймера"){vm.start(Mode.FREE)}
+        DividerLine()
+        Tile("book","Короткие упражнения","От одной фразы до абзаца"){vm.sheet=Sheet.WORKSHOP}
+    }
     Heading("Эссе · 600–700 знаков")
     Label("Выбери тему. Внутри есть три вопроса, место для плана и необязательный таймер.",14,color=paint.dim)
     Gap(10)
@@ -157,18 +180,30 @@ class MainActivity:ComponentActivity() {
         DividerLine()
     }
     Gap(14)
-    Label("Чтобы проверить текст с листа, открой «Рукописное эссе» и выбери ту же тему.",14,color=paint.dim)
+    Label("Для фото выбери тему без таймера или открой «Рукописное эссе» со своим заданием.",14,color=paint.dim)
     Gap(20)
 }
 @Composable fun WorkTile(vm:Studio,w:Work) {
     val detail = if(w.submitted) dayName(w.day!!)+(if(w.assistance)" · с помощью" else " · без подсказок")
         else if(w.reviewing)"Самопроверка" else "Черновик"
-    Tile(if(w.submitted)"note" else "pen",w.title,detail+"\n"+w.text.ifBlank {if(!w.writing) drills.getValue(w.index).task else w.question}.replace('\n',' ')) {vm.open(w.id)}
+    val c=paint
+    val shape=RoundedCornerShape(17.dp)
+    val sample=w.text.ifBlank {if(!w.writing)drills[w.index]?.task ?: w.question else w.question}
+    Column(Modifier.fillMaxWidth().padding(vertical=5.dp).clip(shape).background(c.page)
+        .border(1.dp,c.hair,shape).paperClick{vm.open(w.id)}.padding(14.dp)){
+        Label(detail,13,true,color=c.gold)
+        Gap(7);Label(w.title,17,true)
+        Gap(4);Label(sample.replace('\n',' '),15,color=c.dim,lines=2)
+        Gap(7)
+        Row(Modifier.align(Alignment.End),verticalAlignment=Alignment.CenterVertically){
+            Label(if(w.submitted)"Разбор" else "К работе",13,true);Gap(4);Glyph("arrow",15)
+        }
+    }
 }
 @Composable fun Journal(vm:Studio,p:Progress,modifier:Modifier=Modifier) {
     val drafts=remember(p){p.all.filter {it.hasContent && !it.submitted}.sortedByDescending{it.time}}
     LazyColumn(modifier.fillMaxWidth(),contentPadding=PaddingValues(horizontal=20.dp,vertical=8.dp)){
-        item(key="header",contentType="header"){PageIntro("Тетрадь","Работы хранятся на этом устройстве.")}
+        item(key="header",contentType="header"){Garland();PageIntro("Тетрадь","Работы хранятся на этом устройстве.")}
         if(drafts.isEmpty() && p.finished.isEmpty()){
             item(key="empty",contentType="empty"){Gap(20);Paper {
                 Label("Здесь будет твой первый текст.",19,true)
@@ -178,14 +213,14 @@ class MainActivity:ComponentActivity() {
         }else{
             if(drafts.isNotEmpty()){
                 item(key="draftHeading",contentType="section"){Heading("В работе · "+drafts.size)}
-                items(drafts,key={it.id},contentType={"work"}){WorkTile(vm,it);DividerLine()}
+                items(drafts,key={it.id},contentType={"work"}){WorkTile(vm,it)}
             }
             if(p.finished.isNotEmpty()){
                 item(key="doneHeading",contentType="section"){
                     Heading("Завершено · "+p.finished.size)
                     Label("Без подсказок в приложении · "+p.finished.count{!it.assistance},14,color=paint.dim)
                 }
-                items(p.finished,key={it.id},contentType={"work"}){WorkTile(vm,it);DividerLine()}
+                items(p.finished,key={it.id},contentType={"work"}){WorkTile(vm,it)}
             }
         }
         item(key="bottom",contentType="space"){Gap(22)}
@@ -202,20 +237,11 @@ class MainActivity:ComponentActivity() {
                 Sheet.AI_SETTINGS -> KeySettings(vm)
                 Sheet.SKILL -> SkillPanel(vm)
                 Sheet.WORKSHOP -> Workshop(vm)
-                Sheet.SETTINGS,Sheet.GOAL -> {
-                    if(sheet==Sheet.SETTINGS){
-                        RouteChoice(vm)
-                        Gap(12);Tile("settings","Gemini API",if(vm.keyReady)"Ключ сохранён" else "Личный ключ"){vm.sheet=Sheet.AI_SETTINGS}
-                    }
-                    Heading("Цель на день")
-                    Label("Сколько работ хочешь завершить? Каждая засчитывается один раз. Черновики не учитываются.")
-                    Gap(14)
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        (1..5).forEach { i -> ChipLine(i.toString(),vm.goal==i,Modifier.weight(1f)){vm.daily(i)} }
-                    }
-                    Gap(17)
-                    Label("Серия — дни подряд хотя бы с одной завершённой работой. Можно выполнить цель за несколько коротких занятий.",14,color=c.dim)
-                    Gap(18);Action("Готово"){vm.sheet=null}
+                Sheet.GOAL -> {
+                    Heading("План на сегодня")
+                    GoalSelector(vm.goal,vm::daily)
+                    Gap();RouteChoice(vm.training,vm::track)
+                    Gap();Action("Готово"){vm.sheet=null}
                 }
                 Sheet.DAY -> {
                     Label(dayName(vm.pickedDay),26,true)
@@ -255,6 +281,7 @@ class MainActivity:ComponentActivity() {
                     val old=p.all.firstOrNull{it.mode==Mode.ESSAY && it.parent.isEmpty() && it.index==vm.pickedTopic && it.timed==(minutes>0) && !it.submitted}
                     if(old!=null){Label("Уже есть черновик в этом режиме. Продолжишь с сохранённого места.",14);Gap()}
                     Action(if(old==null)"Начать эссе" else "Продолжить"){vm.start(Mode.ESSAY,vm.pickedTopic,minutes)}
+                    if(minutes==0){Gap(8);Action("Загрузить фото по этой теме",secondary=true){vm.newPaper(vm.pickedTopic)}}
                 }
                 Sheet.HINT -> {
                     vm.current?.let{w->

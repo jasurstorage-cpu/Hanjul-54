@@ -44,13 +44,13 @@ import kotlinx.coroutines.*
         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
             listOf("Задание","Снимки","Сверка").forEachIndexed{i,title->
                 Column(Modifier.weight(1f)){
-                    Box(Modifier.fillMaxWidth().height(4.dp).background(if(i<=m.step)c.accent else c.hair))
-                    Gap(6);Label((i+1).toString()+"  "+title,14,true,color=if(i==m.step)c.accent else c.dim)
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(if(i<=m.step)c.gold else c.hair))
+                    Gap(6);Label((i+1).toString()+"  "+title,14,true,color=if(i==m.step)c.gold else c.dim)
                 }
             }
         }
         Gap(8)
-        Column(Modifier.weight(1f).verticalScroll(scroll)){
+        Column(Modifier.weight(1f).paperEnter(m.step).verticalScroll(scroll)){
             Gap(8)
             when(m.step){
                 0->QuestionStep(vm,w,m)
@@ -177,14 +177,28 @@ import kotlinx.coroutines.*
     var reset by remember{mutableStateOf(false)}
     Label("Сверь с оригиналом",24,true)
     Gap(6);Label("Исправь только ошибки чтения. Сохрани свои окончания, пробелы и опечатки для разбора.",15,color=c.dim)
-    if(m.pages.size>1){Gap(5);Label("Проверь стыки страниц и границы абзацев.",14,true,color=c.accent)}
+    if(m.pages.size>1){
+        Gap(5);Label("Проверь стыки страниц и границы абзацев.",14,true,color=c.accent)
+        if(m.original.size==m.pages.size){
+            var seams by rememberSaveable{mutableStateOf(false)}
+            TextButton({seams=!seams}){Label(if(seams)"Скрыть стыки" else "Сравнить края листов",15,true)}
+            if(seams)Paper{
+                Label("Как распознаны соседние листы",15,true)
+                m.original.zipWithNext().forEachIndexed{i,(a,b)->
+                    Gap(8);Label("Лист ${i+1} → ${i+2}",14,true,color=c.dim)
+                    Label(a.takeLast(28)+" │ "+b.take(28),17)
+                }
+                Gap(6);Label("Черта обозначает границу фото. Если нужно, добавь пробел или перенос в тексте ниже.",14,color=c.dim)
+            }
+        }
+    }
     PageViewer(vm,m)
     val count=w.text.count{it=='□' || it=='�'}
     Gap(8)
     Label(if(count>0)"Неразборчиво · $count   Замени каждый □" else "Текст · "+lengthOf(w.text)+" знаков",15,true,color=c.accent)
     val highlight=remember(c){VisualTransformation{source->
         val out=AnnotatedString.Builder(source)
-        source.text.forEachIndexed{i,char->if(char=='□' || char=='�')out.addStyle(SpanStyle(background=c.accent,color=Color.White),i,i+1)}
+        source.text.forEachIndexed{i,char->if(char=='□' || char=='�')out.addStyle(SpanStyle(background=c.accent,color=c.onAccent),i,i+1)}
         TransformedText(out.toAnnotatedString(),OffsetMapping.Identity)
     }}
     val field=remember{FocusRequester()}
@@ -202,7 +216,7 @@ import kotlinx.coroutines.*
         if(it.text!=value.text)vm.edit(it.text)
         value=it
     }},Modifier.fillMaxWidth().focusRequester(field).semantics{contentDescription="Текст рукописи"},
-        minLines=4,maxLines=9,visualTransformation=highlight,textStyle=TextStyle(fontSize=18.sp,lineHeight=28.sp),
+        minLines=4,maxLines=9,visualTransformation=highlight,textStyle=TextStyle(color=c.ink,fontSize=vm.writingSize.sp,lineHeight=(vm.writingSize+11).sp),
         placeholder={Text("Перенеси текст с листа…")})
     Gap(8);Label("Даже без отметок □ возможны ошибки. После подтверждения эта версия станет исходной. Сеть пока не нужна.",14,color=c.dim)
     TextButton({if(w.text.isEmpty() && m.original.isEmpty())vm.updatePaper(w,m.copy(step=1)) else reset=true}){
@@ -247,8 +261,12 @@ import kotlinx.coroutines.*
         }
     }
     key(page){
-        Snapshot(vm.photos,page,Modifier.fillMaxWidth().height(155.dp).clip(RoundedCornerShape(14.dp)).background(paint.paper).clickable{full=true})
+        Snapshot(vm.photos,page,Modifier.fillMaxWidth().height(155.dp).clip(RoundedCornerShape(14.dp)).background(paint.paper).paperClick{full=true})
         if(full)Magnify(vm.photos,page){full=false}
+    }
+    m.original.getOrNull(pos)?.let{raw->
+        val uncertain=raw.count{it=='□'}
+        if(uncertain>0)Label("При распознавании на листе · □ $uncertain",14,true,color=paint.dim)
     }
     TextButton({full=true}){Label("Увеличить снимок",14,true,color=paint.accent)}
     if(edit!=null){

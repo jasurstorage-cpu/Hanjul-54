@@ -3,9 +3,9 @@ package studio.hanjul.writing
 import org.json.JSONObject
 
 enum class Skill(val label:String,val lesson:Int) {
-    TASK("Понимание задания",8), IDEAS("Генерация идей",40), LOGIC("Аргументация",48),
-    WORDS("Лексика",24), GRAMMAR("Грамматика",32), STYLE("Письменный стиль",16),
-    STRUCTURE("Структура",64), CLARITY("Ясность фраз",0)
+    TASK("Понимание задания",8), IDEAS("Как найти идеи",40), LOGIC("Как объяснить своё мнение",48),
+    WORDS("Выбор слов",24), GRAMMAR("Грамматика",32), STYLE("Письменный стиль",16),
+    STRUCTURE("Порядок мыслей",64), CLARITY("Ясность фраз",0)
 }
 data class Note(val skill:Skill,val quote:String,val hint:String,val explanation:String,val correction:String,val type:String)
 data class Feedback(val summary:String,val scores:List<Int>?,val notes:List<Note>,val next:String,val focus:Skill,val challenge:String,val cue:String,val applied:Boolean?,val audit:Audit?=null)
@@ -55,7 +55,7 @@ data class Coaching(val reviews:Int,val recent:List<Work>,val focus:Skill?,val d
 private val intervals=listOf(1,3,7,14)
 private fun topicKey(s:String)=s.filter{it.isLetterOrDigit()}.lowercase()
 fun coaching(works:List<Work>,today:Long):Coaching {
-    val assessed=works.filter{!it.excluded}.mapNotNull{w->w.firstReview()?.let{w to it}}.sortedBy{it.first.time}
+    val assessed=works.filter{!it.excluded}.mapNotNull{w->w.learningReview()?.let{w to it}}.sortedBy{it.first.time}
     val independent=assessed.filter{(w,_)->w.essayTask() && !w.assistance}.map{it.first}.reversed()
     val recent=assessed.takeLast(6).reversed()
     val counts=recent.flatMap{(_,f)->f.notes.filter{it.type=="error"}.map{it.skill}.distinct()}.groupingBy{it}.eachCount()
@@ -91,7 +91,7 @@ fun coaching(works:List<Work>,today:Long):Coaching {
     }
     val due=pending.values.sortedWith(compareBy<ReviewDue>{it.nextDay}.thenByDescending{counts[it.skill] ?: 0})
     val focus=due.firstOrNull{it.nextDay<=today}?.skill ?: counts.keys.filter{it !in strong}
-        .maxByOrNull{(counts[it] ?: 0)*3-(stages[it] ?: 0)} ?: recent.firstOrNull()?.second?.focus
+        .maxByOrNull{(counts[it] ?: 0)*3-(stages[it] ?: 0)} ?: recent.firstOrNull()?.let{(w,f)->f.focus.takeUnless{it in strong || w.ignoredNotes!=0 && f.notes.none{n->n.skill==f.focus}}}
     return Coaching(assessed.size,independent,focus,due,counts,stages,examples,strong)
 }
 fun lessonFor(skill:Skill,p:Progress):Int {
@@ -109,4 +109,12 @@ fun generationContext(skill:Skill,plan:Coaching,works:List<Work>):String {
     return JSONObject().put("level",levelCue(plan.stages[skill] ?: 0))
         .put("avoid",org.json.JSONArray(topicHistory))
         .put("practice",plan.examples[skill]?.second?.hint?.take(220) ?: skill.label).toString()
+}
+
+fun Work.ignores(index:Int)=ignoredNotes and (1 shl index)!=0
+
+fun Work.learningReview():Feedback? {
+    val f=firstReview() ?: return null
+    if(ignoredNotes==0)return f
+    return f.copy(notes=f.notes.filterIndexed{i,_->!ignores(i)})
 }

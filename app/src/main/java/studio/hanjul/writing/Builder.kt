@@ -84,7 +84,7 @@ fun Lab.restore(raw:String):LabDraft {
             Label(lab.title,19,true,Modifier.weight(1f))
             IconButton({vm.sheet=Sheet.REMOVE},Modifier.semantics{contentDescription="Удалить"}){Glyph("delete",19)}
         }
-        Column(Modifier.weight(1f).verticalScroll(scroll)){
+        Column(Modifier.weight(1f).paperEnter(pos).verticalScroll(scroll)){
             Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 steps.indices.forEach{n->Box(Modifier.weight(1f).height(4.dp).background(if(n<=pos)c.accent else c.hair))}
             }
@@ -100,8 +100,8 @@ fun Lab.restore(raw:String):LabDraft {
             Gap(12);Label(step.ask,16);Gap(10)
             key(pos,w.id){
                 BasicTextField(value=answer,onValueChange={vm.edit(draft.replace(it).encode(),true)},
-                    modifier=Modifier.fillMaxWidth().semantics{contentDescription="Фраза"}.background(c.paper,androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                        .heightIn(min=116.dp).padding(14.dp),textStyle=TextStyle(color=c.ink,fontSize=19.sp,lineHeight=30.sp),
+                    modifier=Modifier.fillMaxWidth().semantics{contentDescription="Фраза"}.background(c.page,androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                        .heightIn(min=116.dp).padding(14.dp),textStyle=TextStyle(color=c.ink,fontSize=vm.writingSize.sp,lineHeight=(vm.writingSize+11).sp),
                     cursorBrush=SolidColor(c.accent),decorationBox={inner->Box{
                         if(answer.isEmpty())Label("Напиши по-корейски…",16,color=c.dim)
                         inner()

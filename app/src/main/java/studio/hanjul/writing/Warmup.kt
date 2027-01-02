@@ -27,13 +27,13 @@ import androidx.compose.ui.unit.dp
             Label("Урок "+num(w.index),18,true,Modifier.weight(1f))
             TextButton({proceed()}){Label("К письму",15,true,color=c.accent)}
         }
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            listOf(c.accent,c.hair).forEach {Box(Modifier.weight(1f).height(4.dp).background(it,RoundedCornerShape(4.dp)))}
-        }
-        Column(Modifier.weight(1f).verticalScroll(scroll)){
+        LessonStep(1)
+        Column(Modifier.weight(1f).paperEnter(w.checked).verticalScroll(scroll)){
             Gap(18)
-            Label("Разминка   ·   "+d.kind.title,14,true,color=c.accent)
+            Label("Разминка   ·   "+d.kind.title,14,true,color=c.gold)
             Gap(6);Label(w.title,25,true);Gap()
+            Label(lessons[w.index].theory,16)
+            Gap()
             if(w.checked) {
                 Paper {
                     Label(if(right)"Верно!" else "Попробуй ещё раз",20,true,color=c.accent)
@@ -51,10 +51,10 @@ import androidx.compose.ui.unit.dp
                 val selectedId=picks.indexOf(id)
                 val active=selectedId>=0
                 val shape=RoundedCornerShape(16.dp)
-                Row(Modifier.fillMaxWidth().clip(shape).background(if(active)c.soft else c.paper)
+                Row(Modifier.fillMaxWidth().clip(shape).background(if(active)c.soft else c.page)
                     .border(1.dp,if(active)c.accent else c.hair,shape)
                     .semantics{selected=active}
-                    .clickable(enabled=!w.checked){
+                    .paperClick(enabled=!w.checked){
                         change(if(!order) listOf(id) else if(active) picks-id else picks+id)
                     }.heightIn(min=60.dp).padding(14.dp),verticalAlignment=Alignment.CenterVertically){
                     Label(if(order) if(active) "${selectedId+1}" else "·" else "АБВ"[pos].toString(),17,true,Modifier.width(30.dp),c.accent)

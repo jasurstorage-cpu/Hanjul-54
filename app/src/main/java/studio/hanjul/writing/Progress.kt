@@ -20,7 +20,7 @@ data class Work(
     val picks:String="", val writing:Boolean=true, val checked:Boolean=false,
     val aiFirst:String="", val aiRevision:String="", val reviewedText:String="",
     val targetTitle:String="", val targetQuestion:String="", val targetCue:String="", val targetSkill:String="", val excluded:Boolean=false,
-    val paper:Manuscript?=null
+    val paper:Manuscript?=null, val ignoredNotes:Int=0
 ) {
     val title get() = when(mode) {
         Mode.COURSE -> lessons[index].title

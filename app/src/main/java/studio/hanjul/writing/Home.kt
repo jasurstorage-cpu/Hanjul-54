@@ -3,6 +3,9 @@ package studio.hanjul.writing
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -21,158 +24,194 @@ val weekNames=listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс")
 fun dayName(d:Long) = LocalDate.ofEpochDay(d).format(DateTimeFormatter.ofPattern("d MMMM",Locale.forLanguageTag("ru")))
 fun num(i:Int) = (i+1).toString().padStart(2,'0')
 private fun series(n:Int) = when { n%100 in 11..14 -> "дней";n%10==1 -> "день";n%10 in 2..4 -> "дня";else -> "дней" }
-private data class Cover(val meta:String,val title:String,val section:String,val sample:String,val cue:String,val action:String)
-private fun cover(p:Progress):Cover {
-    val next=p.next ?: 0
-    val l=lessons[next]
-    return when(p.home) {
-        HomeState.DRAFT -> with(p.draft!!) {
-            Cover(if(mode==Mode.COURSE) "Урок "+num(index)+"  ·  "+lessons[index].minutes+" мин" else "В процессе",
-                title,if(!writing) "Разминка" else if(reviewing) "Вторая попытка" else "Твой черновик",
-                if(!writing) drills.getValue(index).task else text.ifBlank { plan.ifBlank { question } },
-                when {!writing -> "Выбор сохранён. Продолжи упражнение."
-                    reviewing -> "Сравни ответ и сохрани свою работу."
-                    deadline>0 -> "Идёт отсчёт времени. Вернись к эссе."
-                    mode==Mode.COURSE -> lessons[index].cue
-                    else -> "Продолжи с того места, где остановился."}, "Продолжить")
-        }
-        HomeState.REPEAT -> with(p.due!!) {
-            Cover("Повторение  ·  3 мин","На новой теме","Без подсказок",lessons[index].transfer,
-                "Ещё раз выполни задание «$title».","Повторить")
-        }
-        HomeState.DONE -> with(p.finished.first { it.day==p.today }) {
-            Cover("Цель выполнена","На сегодня всё","Твоя работа",text,
-                if(mode==Mode.COURSE) "Завтра попробуешь на новой теме." else "Работа сохранена в тетради.","Посмотреть работу")
-        }
-        HomeState.GRADUATE -> Cover("Курс пройден","Напиши эссе","Новый шаг","쓰기 54",
-            "Выбери тему и напиши 600–700 знаков.","Выбрать тему")
-        else -> Cover(if(p.home==HomeState.FIRST) "Первое занятие  ·  5 мин" else "Урок "+num(next)+"  ·  "+l.minutes+" мин",
-            l.title,if(next==0) "Вопрос" else "Задание",
-            l.question,l.cue,if(p.home==HomeState.FIRST)"Начать" else "Начать урок")
-    }
-}
 
-@Composable fun Home(vm:Studio,p:Progress) {
+@Composable fun Today(vm:Studio,p:Progress) {
     val c=paint
-    val info=cover(p)
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-        Label("한 줄",24,true)
-        Label(" 54",25,true,color=c.accent,serif=true)
-        Spacer(Modifier.weight(1f))
-        IconButton({vm.sheet=Sheet.SETTINGS},Modifier.semantics { contentDescription="Настройки" }){
-            Glyph("settings",25)
+    val draft=p.draft
+    val done=draft==null && p.todayCount>=vm.goal
+    val coach=vm.coach
+    val due=coach.due.firstOrNull{it.nextDay<=p.today && vm.training=="adaptive"}
+    val focus=if(vm.training=="adaptive") due?.skill ?: coach.focus else null
+    val index=focus?.let{lessonFor(it,p)} ?: p.next
+    val lesson=index?.let{lessons[it]}
+    val intense=vm.training=="intensive"
+    val title=when {
+        draft!=null -> draft.title
+        done -> "Цель выполнена"
+        intense -> "Интенсив · 30 дней"
+        else -> focus?.label ?: lesson?.title ?: "Свободное письмо"
+    }
+    val stage=when {
+        done -> 3
+        draft==null -> 0
+        draft.reviewing -> 2
+        draft.paper!=null -> if(draft.paper.step<2)0 else 1
+        draft.writing -> 1
+        else -> 0
+    }
+    fun resume(){
+        when {
+            draft!=null -> vm.open(draft.id)
+            done -> vm.tab=6
+            intense -> vm.tab=5
+            due!=null -> vm.skillDetails(due.skill)
+            index!=null -> vm.choose(index)
+            else -> vm.tab=2
         }
     }
-    Gap(7)
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-        repeat(7){i ->
-            val day=monday(p.today)+i
-            val current=day==p.today
-            val n=p.days[day] ?: 0
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                .semantics { contentDescription=dayName(day)+", работ: "+n }
-                .clickable {vm.pickedDay=day;vm.sheet=Sheet.DAY}.padding(vertical=3.dp),
-                horizontalAlignment=Alignment.CenterHorizontally) {
-                Label(weekNames[i],12,true,color=if(current) c.ink else c.dim)
-                Gap(4)
-                Box(Modifier.size(34.dp).clip(CircleShape)
-                    .background(when {current-> c.accent;n>0->c.soft;else->Color.White.copy(.53f)}),
-                    contentAlignment=Alignment.Center) {
-                    if(n>0) Glyph("check",19,if(current) Color.White else c.ink)
-                    else Label(LocalDate.ofEpochDay(day).dayOfMonth.toString(),14,true,color=if(current) Color.White else c.ink)
+    var page by androidx.compose.runtime.saveable.rememberSaveable{mutableIntStateOf(0)}
+
+    Garland()
+    Column(Modifier.fillMaxWidth().padding(horizontal=18.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Label("Hanjul54",30,true)
+                Label(vm.displayName.trim().takeIf{it.isNotEmpty()}?.let{"Привет, $it"} ?: "TOPIK II  ·  쓰기 54",14,color=c.dim)
+            }
+            IconButton({vm.settings=true},Modifier.semantics{contentDescription="Настройки"}.border(1.dp,c.hair,CircleShape)){
+                Glyph("settings",21)
+            }
+        }
+        Gap(16)
+        val weeks=rememberPagerState(initialPage=52,pageCount={53})
+        val scope=rememberCoroutineScope()
+        if(weeks.currentPage!=52){
+            val monday=monday(p.today)+(weeks.currentPage-52)*7
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Label(dayName(monday)+" — "+dayName(monday+6),14,true,Modifier.weight(1f))
+                TextButton({scope.launch{weeks.scrollToPage(52)}}){Label("К этой неделе",13,true)}
+            }
+        }
+        HorizontalPager(weeks,Modifier.fillMaxWidth(),pageSpacing=12.dp){week->
+            val monday=monday(p.today)+(week-52)*7
+            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            weekNames.forEachIndexed{i,name->
+                val day=monday+i
+                val checked=day in p.days
+                val today=day==p.today
+                Column(Modifier.weight(1f).clip(CircleShape).background(if(today)c.accent else c.soft)
+                    .semantics{contentDescription=dayName(day)+", работ: "+(p.days[day] ?: 0);selected=today}
+                    .paperClick{vm.pickedDay=day;vm.sheet=Sheet.DAY}.padding(vertical=8.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally){
+                    Label(name,11,color=if(today)c.onAccent else c.dim)
+                    Gap(3)
+                    Label(LocalDate.ofEpochDay(day).dayOfMonth.toString(),16,true,color=if(today)c.onAccent else c.ink)
+                    Gap(3)
+                    Box(Modifier.size(5.dp).background(if(!checked)Color.Transparent else if(today)c.onAccent else c.gold,CircleShape))
                 }
             }
         }
-    }
-    Row(Modifier.fillMaxWidth().heightIn(min=50.dp).clip(RoundedCornerShape(16.dp))
-        .clickable {vm.sheet=Sheet.GOAL},verticalAlignment=Alignment.CenterVertically) {
-        Canvas(Modifier.size(19.dp)){
-            drawCircle(c.hair,style=Stroke(3.dp.toPx()))
-            drawArc(c.accent,-90f,360f*(p.todayCount.toFloat()/p.goal).coerceAtMost(1f),false,style=Stroke(3.dp.toPx(),cap=StrokeCap.Round))
         }
-        Gap(8)
-        Label("Цель  "+p.todayCount+" / "+p.goal,14,true)
-        Spacer(Modifier.weight(1f))
-        Glyph("fire",19,if(p.streak>0) Color(0xffc0521c) else c.dim)
-        Gap(4)
-        Label("Серия · "+p.streak+" "+series(p.streak),14,true)
-    }
-    DividerLine()
-    Gap(17)
-    Label(info.meta,14,true,color=c.dim)
-    Gap(3)
-    BoxWithConstraints(Modifier.fillMaxWidth().zIndex(1f)) {
-        val wide=maxWidth>=340.dp
-        val hero=(maxWidth*.46f).coerceAtMost(184.dp)
-        val size=when {maxWidth<300.dp -> 25;wide -> 32;else -> 28}
-        Box(Modifier.fillMaxWidth().heightIn(min=hero*.55f)) {
-            Label(info.title,size,true,Modifier.fillMaxWidth(.60f).padding(bottom=9.dp).align(Alignment.CenterStart))
-            Image(painterResource(R.drawable.moa),null,Modifier.width(hero).align(Alignment.BottomEnd).offset(x=10.dp,y=22.dp).zIndex(2f))
+        Gap(14)
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                SectionTag("Цель на день")
+                Label("Работ · ${p.todayCount} из ${vm.goal}",20,true,serif=true)
+            }
+            TextButton({vm.sheet=Sheet.GOAL}){Label("Изменить",14,true,color=c.dim)}
+        }
+        Gap(7)
+        Box(Modifier.fillMaxWidth().height(5.dp).background(c.hair,CircleShape)){
+            Box(Modifier.paperFill(p.todayCount.toFloat()/vm.goal).fillMaxHeight().background(c.gold,CircleShape))
+        }
+        Gap(12)
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Glyph("fire",16,c.gold);Gap(6)
+            Label(if(p.streak==0)"Начни серию сегодня" else "${p.streak} ${series(p.streak)} подряд",13,true,Modifier.weight(1f))
+            Label("Уроки · ${p.course.size} / 96",13,color=c.dim)
         }
     }
-    NotebookPage(info,vm::continueToday)
-    Gap(14)
-    Action(info.action,onClick={vm.continueToday()})
-    if(p.draft!=null && p.due!=null) {
-        Tile("repeat","Повторить · 3 мин",p.due.title) { vm.practice(p.due) }
-    }
-    Heading("Для тебя")
-    val extra = p.course.firstOrNull { lesson -> lesson.assistance && lesson!=p.due && p.finished.none {it.parent==lesson.id} }
-    val pick = if(extra!=null) extra.index else if(p.next==null) 0 else if(p.home==HomeState.NEXT || p.home==HomeState.FIRST || p.draft?.index==p.next) ((p.next+1)%lessons.size) else p.next
-    Paper(Modifier.clickable {if(extra!=null) vm.practice(extra) else vm.choose(pick)}) {
-        Label(when { extra!=null -> "Закрепи навык"; p.course.isEmpty() -> "На старте";else -> "Расширь практику"},13,true,color=c.accent)
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Label(lessons[pick].title,20,true,Modifier.weight(1f));Glyph("arrow")
+    Gap(20)
+    Column(Modifier.fillMaxWidth().background(c.paper,RoundedCornerShape(topStart=27.dp,topEnd=27.dp)).padding(horizontal=18.dp,vertical=10.dp)){
+        PageTabs(listOf("Занятие","История","Повтор"),page){page=it}
+        Gap(10)
+        Column(Modifier.fillMaxWidth().paperEnter(page, initial=false)){
+            when(page){
+                0->{
+                    Column(Modifier.fillMaxWidth().background(c.page,RoundedCornerShape(18.dp)).border(1.dp,c.hair,RoundedCornerShape(18.dp)).padding(16.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Label(when{
+                                done->"Итоги дня"
+                                draft!=null->"Черновик"
+                                intense->"Интенсив"
+                                due!=null->"Повторение"
+                                index!=null->"Урок "+num(index)
+                                else->"Практика"
+                            },13,true,Modifier.weight(1f),c.gold)
+                            if(!done && draft==null && !intense && due==null && lesson!=null)Label("${lesson.minutes} мин",13,color=c.dim)
+                        }
+                        Gap(7);Label(title,24,true)
+                        Gap(6)
+                        Label(when {
+                            done -> "Ты выполнил план. Посмотри, что изменилось в твоих работах."
+                            draft!=null -> if(draft.reviewing)"Проверь текст и внеси правки" else draft.text.ifBlank{"Черновик сохранён"}
+                            intense -> "Открыть занятие по плану"
+                            focus!=null -> coach.reason(focus,p.today)
+                            else -> lesson?.cue ?: "Выбери тему для эссе"
+                        },15,color=c.dim,lines=if(draft!=null)3 else Int.MAX_VALUE)
+                        Gap(15)
+                        Action(when{done->"Итоги";draft!=null->"Продолжить";due!=null->"Повторить";else->"Начать"}){resume()}
+                    }
+                    Gap(18)
+                    Label("План на сегодня",20,true,serif=true)
+                    Gap(6)
+                    val steps=when {
+                        draft?.paper!=null -> listOf("Загрузить страницы","Сверить текст","Проверить и исправить")
+                        draft?.mode==Mode.ESSAY -> listOf("Разобрать тему","Написать эссе","Проверить и исправить")
+                        else -> listOf("Разобрать задание","Написать ответ","Проверить и исправить")
+                    }
+                    steps.forEachIndexed{i,name->
+                        val current=i==stage
+                        Row(Modifier.fillMaxWidth().heightIn(min=46.dp).paperClick(enabled=current){resume()}.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                            if(i<stage)Glyph("check",19,c.gold) else Label(num(i),14,true,color=if(current)c.gold else c.dim)
+                            Gap(10);Label(name,15,current,Modifier.weight(1f),if(current)c.ink else c.dim)
+                            if(current)Glyph("next",16)
+                        }
+                        if(i<2)DividerLine()
+                    }
+                }
+                1->{
+                    val recent=remember(p){p.all.filter{it.hasContent}.sortedByDescending{it.time}.take(4)}
+                    if(recent.isEmpty())Label("Здесь появятся черновики и завершённые работы.",15,color=c.dim)
+                    recent.forEach{WorkTile(vm,it)}
+                    Gap(10);Action("Вся тетрадь",secondary=true){vm.tab=3}
+                }
+                else->{
+                    val scheduled=coach.due.filter{it.nextDay<=p.today}
+                    if(scheduled.isEmpty() && p.due==null)Label("Сегодня повторять тексты не нужно. Можно поучить слова для эссе.",15,color=c.dim)
+                    scheduled.forEach{item->Tile("repeat",item.skill.label,"Применить на новой теме"){vm.skillDetails(item.skill)}}
+                    p.due?.let{job->Tile("book",job.title,"Повтор урока"){vm.practice(job)}}
+                    Gap(10)
+                    Tile("lex","Слова для эссе","Пора повторить · "+vm.words.records.values.count{it.due<=p.today}){
+                        vm.words.current=null;vm.words.filter="Повторить";vm.words.query="";vm.words.group="Все темы";vm.tab=4
+                    }
+                }
+            }
         }
-        Gap(5)
-        Label(when { extra?.assistance==true -> "В прошлый раз пригодилась помощь. Попробуй на другой теме без подсказок."
-            extra!=null -> "На новой теме проверь, что запомнилось."
-            pick==8 -> "Потренируйся отличать вопрос о причине от вопроса о решении."
-            else -> lessons[pick].cue},14,color=c.dim)
+        Gap(10)
     }
-    Heading("Короткая практика")
-    Tile("pen","Смени стиль","6 мин · Письменные окончания") {vm.start(Mode.COURSE,16)}
-    DividerLine()
-    Tile("bulb","Уточни мысль","8 мин · Вместо общих слов") {vm.start(Mode.COURSE,24)}
-    Heading("За эту неделю")
-    val week=p.finished.filter { it.day!! in monday(p.today)..p.today }
-    Paper {
-        Row(Modifier.fillMaxWidth()) {
-            Metric(week.map{it.day}.distinct().size,"Дни",Modifier.weight(1f))
-            Metric(week.count(),"Работы",Modifier.weight(1f))
-            Metric(week.sumOf {lengthOf(it.text)},"Знаки",Modifier.weight(1.2f))
-        }
-        Gap()
-        DividerLine()
-        Tile("note","Открыть тетрадь", "Уроков пройдено · "+p.course.size+" из "+lessons.size) {vm.tab=3}
-    }
-    Gap(18)
-}
-@Composable private fun Metric(n:Int,t:String,mod:Modifier) {
-    Column(mod,horizontalAlignment=Alignment.CenterHorizontally){ Label(n.toString(),23,true);Label(t,13,color=paint.dim) }
 }
 
-@Composable private fun NotebookPage(info:Cover,open:()->Unit) {
-    val c=paint
-    val edge=RoundedCornerShape(20.dp)
-    Column(Modifier.fillMaxWidth().shadow(3.dp,edge).clip(edge).background(c.paper)
-        .clickable(onClick=open).drawBehind {
-            val x=21.dp.toPx()
-            drawLine(c.accent.copy(alpha=.18f),Offset(x,0f),Offset(x,size.height),1.dp.toPx())
-            for(i in 1..3){
-                val y=size.height*(i-.5f)/3f
-                drawLine(c.accent,Offset(1f,y),Offset(11.dp.toPx(),y),4.dp.toPx(),StrokeCap.Round)
-                drawCircle(c.accent,3.dp.toPx(),Offset(11.dp.toPx(),y))
-            }
-        }.padding(start=34.dp,end=16.dp,top=21.dp,bottom=17.dp)) {
-        Label(info.section,14,true,color=c.accent,serif=true)
-        Gap(8)
-        DividerLine()
-        Gap(9)
-        Label(info.sample,22,lines=3,serif=true)
-        Gap(10)
-        DividerLine()
-        Gap(9)
-        Label(info.cue,15,color=c.dim)
+@Composable fun PracticeHub(vm:Studio,p:Progress){
+    Label("Практика",30,true);Gap(5);SectionTag("TOPIK II · 쓰기 54");Gap(16)
+    if(vm.training=="intensive"){IntensivePanel(vm,p);Gap()}
+    Paper {
+        Tile("book","Уроки","От фразы до эссе · ${p.course.size} из ${lessons.size}"){vm.tab=1}
+        DividerLine();Tile("pen","Написать текст","Выбери тему, загрузи фото или пиши без таймера"){vm.tab=2}
+        DividerLine();Tile("lex","Слова для эссе","Выучи выражения и вставь их в предложения"){vm.words.current=null;vm.tab=4}
+        DividerLine();Tile("note","Короткие упражнения","Допиши фразу или собери абзац по примеру"){vm.sheet=Sheet.WORKSHOP}
     }
+    Gap()
+    if(vm.training!="intensive")Action("Пробное эссе · 30 минут",secondary=true){vm.start(Mode.ESSAY,diagnosticIndex,30)}
+    Heading("Задание с Gemini")
+    Label("Что хочешь потренировать? При запросе Google получит задание и недавние темы.",14,color=paint.dim)
+    Gap()
+    Paper{
+        Skill.entries.forEachIndexed{i,skill->
+            if(i>0)DividerLine()
+            Tile("plus",skill.label){vm.skillPick=skill;vm.skillParent="";vm.sheet=Sheet.SKILL}
+        }
+    }
+    if(vm.aiError.isNotBlank())Label(vm.aiError)
+    Gap()
 }

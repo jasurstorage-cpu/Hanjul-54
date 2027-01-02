@@ -2,6 +2,25 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
+// Keep the installed Start identity even when the Android SDK creates a new debug key.
+def startUpdate = project.hasProperty('parallelInstall')
+def startStore = file(findProperty('signingStore') ?: new File(System.getProperty('user.home'), '.hanjul54/Hanjul54-Start.keystore'))
+def verifyStartKey = tasks.register('verifyStartKey') {
+    doLast {
+        if (!startStore.isFile()) {
+            throw new GradleException('Restore the original Hanjul54-Start.keystore before building a Start update.')
+        }
+        def store = java.security.KeyStore.getInstance('PKCS12')
+        startStore.withInputStream { store.load(it, 'android'.toCharArray()) }
+        def alias = 'androiddebugkey'
+        def cert = store.getCertificate(alias)
+        def fingerprint = cert == null ? null : java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).encodeHex().toString()
+        if (fingerprint != '62233497ab665b5136fadb9c975f4430602c6aa3b113e12438c3e23e3d277b2b' || !store.isKeyEntry(alias)) {
+            throw new GradleException('Signing certificate differs from Hanjul54 Start 0.14.2. Update cancelled.')
+        }
+    }
+}
+
 android {
     namespace 'studio.hanjul.writing'
     compileSdk 35
@@ -9,14 +28,19 @@ android {
 
     defaultConfig {
         applicationId (project.hasProperty('legacyPackage') ? 'studio.hanjul.writing' : 'studio.hanjul.writing.studio')
+        if(project.hasProperty("previewInstall")) applicationIdSuffix ".botanical"
+        if(project.hasProperty("readEdition")) applicationIdSuffix ".paper"
+        if(project.hasProperty('parallelInstall')) applicationIdSuffix '.paper.start'
+        manifestPlaceholders = [appName: project.hasProperty('parallelInstall') ? 'Hanjul54 Start' : project.hasProperty("readEdition") ? "Hanjul54 Paper" : "Hanjul54"]
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '0.8.0'
+        versionCode 18
+        versionName '0.14.3'
     }
     signingConfigs {
         debug {
-            if(project.hasProperty('signingStore')) storeFile file(project.property('signingStore'))
+            if(startUpdate) storeFile startStore
+            else if(project.hasProperty('signingStore')) storeFile file(project.property('signingStore'))
         }
     }
     buildTypes {
@@ -24,7 +48,7 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if(project.hasProperty('localTest')) signingConfig signingConfigs.debug
+            if(startUpdate || project.hasProperty('localTest')) signingConfig signingConfigs.debug
         }
     }
     buildFeatures { compose true }
@@ -54,4 +78,8 @@ tasks.withType(Test).configureEach {
         systemProperty "screenDir", project.layout.buildDirectory.dir("screens").get().asFile.absolutePath
         systemProperty "robolectric.dependency.dir", project.property('sdkJars')
     }
+}
+
+if (startUpdate) {
+    tasks.named('preBuild').configure { dependsOn verifyStartKey }
 }

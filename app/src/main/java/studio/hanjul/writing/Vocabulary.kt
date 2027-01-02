@@ -11,7 +11,7 @@ data class Phrase(val ko:String,val ru:String,val example:String,val group:Strin
     fun recall(input:String)=canonical(input)==canonical(ko)
     fun occurs(text:String):Boolean {
         if(!text.contains(ko.substringBeforeLast(' ')))return false
-        if(text.contains(ko) || text.contains(written)) return true
+        if(text.contains(ko) || (questions.isNotEmpty() && text.contains(written))) return true
         val root=ko.dropLast(1)
         return listOf("고","는","기","면","지","도록","며","므로","을").any{text.contains(root+it)} ||
             (ko.endsWith("하다") && listOf("해","한","할","했","합").any{text.contains(ko.dropLast(2)+it)})
@@ -45,7 +45,8 @@ data class Recall(val stage:Int=0,val due:Long=0,val started:Long=0,val lapses:I
 }
 data class Evidence(val work:Work,val text:String,val verified:Boolean=false)
 data class WordHistory(val errors:Map<String,Pair<Work,Note>>,val corrections:List<Pair<Work,Note>>,
-    val uses:Map<String,Evidence>,val extra:List<Phrase>)
+    val uses:Map<String,Evidence>,val extra:List<Phrase>,val transfers:Map<String,Evidence> = emptyMap())
+private fun Work.topicKey()=question.filter{it.isLetterOrDigit()}.lowercase()
 fun wordHistory(works:List<Work>):WordHistory{
     val errors=mutableMapOf<String,Pair<Work,Note>>()
     val corrections=mutableListOf<Pair<Work,Note>>()
@@ -53,7 +54,7 @@ fun wordHistory(works:List<Work>):WordHistory{
     val cards=bank.associateBy{it.ko}.toMutableMap()
     val extra=mutableListOf<Phrase>()
     val ordered=works.filter{!it.excluded}.sortedByDescending{it.time}
-    val reviews=ordered.associateBy({it.id},{it.firstReview()})
+    val reviews=ordered.associateBy({it.id},{it.learningReview()})
     ordered.forEach{w->
         val f=reviews[w.id] ?: return@forEach
         f.notes.filter{it.type=="error" && it.skill==Skill.WORDS}.forEach{n->
@@ -67,18 +68,29 @@ fun wordHistory(works:List<Work>):WordHistory{
             }
         }
     }
+    val transfers=mutableMapOf<String,Evidence>()
+    val origins=errors.mapValues{it.value.first.topicKey()}
     for(w in ordered){
         if(!w.submitted || !w.essayTask() || w.assistance)continue
         val text=w.first ?: continue
         val f=reviews[w.id]
+        val topic=w.topicKey()
         for((ko,v) in cards){
-            if(uses[ko]?.verified==true)continue
+            val origin=errors[ko]?.first
+            val eligible=origin!=null && origin.id!=w.id && w.time>origin.time &&
+                topic.isNotEmpty() && topic!=origins[ko] && transfers[ko]?.verified!=true
+            if(!eligible && uses[ko]?.verified==true)continue
             val quote=f?.audit?.uses?.get(ko)
-            if(quote!=null && v.occurs(quote))uses[ko]=Evidence(w,quote,true)
-            else if(ko !in uses && v.occurs(text))uses[ko]=Evidence(w,text.split('.','?','!','\n').firstOrNull{v.occurs(it)}?.trim() ?: ko)
+            val found=when{
+                quote!=null && text.contains(quote) && v.occurs(quote)->Evidence(w,quote,true)
+                v.occurs(text)->Evidence(w,text.split('.','?','!','\n').firstOrNull{v.occurs(it)}?.trim() ?: ko)
+                else->continue
+            }
+            if(ko !in uses || (found.verified && uses[ko]?.verified!=true))uses[ko]=found
+            if(eligible && (ko !in transfers || found.verified))transfers[ko]=found
         }
     }
-    return WordHistory(errors,corrections,uses,extra)
+    return WordHistory(errors,corrections,uses,extra,transfers)
 }
 class WordStore(context:Context){
     private val prefs=context.getSharedPreferences("lexicon_v1",0)
@@ -118,11 +130,18 @@ fun newPhrase(cards:List<Phrase>,seen:Set<String>,errors:Set<String>,favorites:S
     return unseen.firstOrNull{it.ko in errors} ?: unseen.firstOrNull{it.ko in favorites}
         ?: unseen.minByOrNull{totals[it.group] ?: 0}
 }
+fun phraseTask(v:Phrase,count:Int):Target{
+    val topics=v.questions.drop(1)
+    val prompts=listOf("Опиши случай из учёбы или работы.","Объясни одно последствие.","Предложи меру и объясни результат.","Сравни две ситуации и сделай вывод.")
+    val question=if(count==0 || topics.isEmpty())"«"+v.ru+"»" else topics[(count-1)%topics.size]
+    val cue=prompts[count%prompts.size]+" Напиши 1–2 предложения. Используй изученный оборот в естественной форме."
+    return Target("Лексика · "+v.ru,question,cue,Skill.WORDS)
+}
 fun Studio.writePhrase(v:Phrase){
-    val count=progress.all.count{it.parent=="lex:"+v.ko && it.submitted}
-    val prompts=listOf("Опиши реальный случай из учёбы или работы.","Объясни одно последствие для общества.","Предложи меру и объясни ожидаемый результат.","Сравни две ситуации и сделай вывод.")
-    val instruction=prompts[count%prompts.size]
-    addTarget(Target("Лексика · "+v.ru,"«"+v.ru+"»",instruction+" Употреби изученное выражение в естественной форме. Выбери тему, где оно уместно.",Skill.WORDS),"lex:"+v.ko)
+    val parent="lex:"+v.ko
+    val previous=progress.all.filter{it.parent==parent}
+    previous.firstOrNull{!it.submitted}?.let{open(it.id);return}
+    addTarget(phraseTask(v,previous.size),parent)
 }
 fun parseTerms(j:JSONObject):List<Phrase>{
     val a=j.optJSONArray("terms") ?: return emptyList()

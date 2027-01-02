@@ -3,6 +3,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProgressTest {
+    @Test fun activityWindows(){
+        val a=Work("a",Mode.ESSAY,day=24,text="수정",first="원본")
+        val p=Progress(listOf(a,a.copy(id="b",day=23),a.copy(id="c",day=null),
+            a.copy(id="d",day=30,first=a.text,mode=Mode.FREE),a.copy(id="e",day=0)),30,1)
+        assertEquals(ActivitySummary(2,2,1,1),p.activity(7))
+        assertEquals(ActivitySummary(3,3,2,2),p.activity(30))
+    }
+    @Test fun offlineTransfer(){
+        val first=reviewTarget(Skill.LOGIC,emptyList())!!
+        val prev=Work("target",Mode.TARGET,targetQuestion=first.question)
+        val second=reviewTarget(Skill.LOGIC,listOf(prev))!!
+        assertNotEquals(first.question,second.question)
+        assertEquals(Skill.LOGIC,second.skill)
+    }
+    @Test fun essayBoundaries(){
+        assertEquals("Ещё 1 до 600",essayLengthHint(599))
+        assertEquals("В пределах цели",essayLengthHint(600))
+        assertEquals("В пределах цели",essayLengthHint(700))
+        assertEquals("Сверх цели · 1",essayLengthHint(701))
+    }
+    @Test fun revisionHighlight(){
+        assertNull(changedSpan("같다","같다"))
+        assertNull(changedSpan("문장 하나","문장"))
+        assertEquals(3..3,changedSpan("학교 좋다.","학교 크다."))
+        assertEquals(0..1,changedSpan("😀가","😁가"))
+    }
     @Test fun wholeCourse() {
         assertEquals(12,chapters.size)
         assertEquals(96,lessons.size)
@@ -117,6 +143,11 @@ class ProgressTest {
         assertEquals(listOf(1,4,7),month.take(7).mapIndexedNotNull{i,t->if(t.essay)i+1 else null})
         val works=month.mapIndexed{i,t->Work("d"+i,t.mode,t.index,"한국어",day=400L+i,parent=t.key)}
         fun state(list:List<Work>)=MonthProgress(Progress(list,5000L,1))
+        for(n in 0..30){
+            val progress=state(works.take(n))
+            assertEquals(month.indices.filter{it>n},month.indices.filter(progress::previewOnly))
+        }
+        assertFalse(state(listOf(works.last().copy(day=null))).previewOnly(29))
         assertNull(state(works).next)
         assertEquals(1,state(works-works[1]).next)
         assertEquals(0,state(works.drop(1)+works.first().copy(parent="")).next)

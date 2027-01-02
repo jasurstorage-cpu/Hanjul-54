@@ -122,7 +122,7 @@ val techniques by lazy {
         open=!open
         if(open && !w.reviewing && !w.assistance)vm.save(w.copy(hints=1))
     }) {Label(if(open)"Скрыть разбор" else "Разобрать приём",15,true)}
-    if(open){
+    PaperReveal(open){
         var reveal by remember{mutableStateOf(false)}
         Label(item.challenge,16,true)
         if(!reveal)TextButton({reveal=true}){Label("Сверить с примером",15,true,color=paint.accent)}

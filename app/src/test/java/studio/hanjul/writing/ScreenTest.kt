@@ -16,8 +16,294 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk=[35],qualifiers="ru-rRU-w360dp-h800dp-xhdpi")
 class ScreenTest {
+    @Test fun bottomCapsuleDuringPress(){
+        val practice=ui.onNode(hasText("Практика") and isSelectable())
+        fun inspect(inside:Boolean){
+            val bounds=practice.fetchSemanticsNode().boundsInWindow
+            ui.runOnIdle{
+                val root=ui.activity.window.decorView
+                val bitmap=Bitmap.createBitmap(root.width,root.height,Bitmap.Config.ARGB_8888)
+                try {
+                    root.draw(Canvas(bitmap))
+                    val middle=bounds.center.y.toInt()
+                    val base=bitmap.getPixel(2,middle)
+                    val x=bounds.left.toInt()
+                    // Probe inside the tab target and outside the rounded capsule.
+                    for(px in listOf(x+4,bounds.right.toInt()-5)){
+                        for(py in listOf(bounds.top.toInt()+5,bounds.bottom.toInt()-6)){
+                            check(bitmap.getPixel(px,py)==base){"Unexpected tab corner at $px $py"}
+                        }
+                    }
+                    check((bitmap.getPixel(x+bounds.width.toInt()/4,middle)!=base)==inside){
+                        "Expected rounded press or selection = $inside, bounds $bounds"
+                    }
+                } finally {bitmap.recycle()}
+            }
+        }
+        for(dark in listOf(false,true)){
+            ui.runOnIdle{studio().appearance(dark);studio().tab=0}
+            ui.waitForIdle()
+            practice.assertIsNotSelected()
+            inspect(false)
+            practice.performTouchInput { down(center) }
+            ui.mainClock.advanceTimeBy(180)
+            inspect(true)
+            capture(if(dark)"coal-pressed" else "paper-pressed")
+            practice.performTouchInput { up() }
+            practice.assertIsSelected()
+            inspect(true)
+            practice.performTouchInput { down(center) }
+            ui.mainClock.advanceTimeBy(180)
+            inspect(true)
+            practice.performTouchInput { cancel() }
+            practice.assertIsSelected()
+            inspect(true)
+        }
+    }
+    @Test fun motionSettingAndFastTabs(){
+        ui.onNodeWithContentDescription("Настройки").performClick()
+        click("Уменьшить анимацию")
+        ui.runOnIdle{check(Studio(ui.activity.application).reduceMotion)}
+        ui.onNodeWithText("Готово").performClick()
+        for(reduced in listOf(true,false)){
+            ui.runOnIdle{studio().setMotionReduced(reduced)}
+            ui.waitForIdle()
+            ui.mainClock.autoAdvance=false
+            try {
+                for(label in listOf("Прогресс","Сегодня","Практика","Сегодня","Практика")){
+                    ui.onNodeWithText(label).performClick()
+                    ui.mainClock.advanceTimeBy(32)
+                    ui.onNode(hasText(label) and isSelectable()).assertIsSelected()
+                }
+            }finally{ui.mainClock.autoAdvance=true}
+            ui.onNodeWithText("Уроки").assertExists()
+        }
+        ui.runOnIdle{check(!Studio(ui.activity.application).reduceMotion)}
+    }
+    @Test fun paperAppearance(){
+        ui.runOnIdle{studio().rename("Жасур")}
+        capture("paper-home")
+        ui.onNodeWithContentDescription("Настройки").performClick()
+        click("Тёплый уголь")
+        click("L")
+        capture("coal-settings")
+        ui.runOnIdle {
+            val restored=Studio(ui.activity.application)
+            check(restored.darkPaper && restored.writingSize==22)
+        }
+        ui.onNodeWithText("Готово").performClick()
+        capture("coal-home")
+        ui.onNodeWithText("История").performClick()
+        click("Вся тетрадь")
+        ui.onNodeWithText("Тетрадь").assertExists()
+        ui.onNodeWithText("Сегодня").performClick()
+        ui.onNodeWithContentDescription("Создать работу").assertDoesNotExist()
+        ui.onNodeWithText("Практика").performClick()
+        click("Написать текст")
+        ui.onNodeWithText("Свободное письмо").performClick()
+        ui.onNodeWithContentDescription("Ответ").performTextInput("새로운 글을 쓴다.")
+        ui.onNodeWithContentDescription("Назад").performClick()
+        ui.onNodeWithText("Сегодня").performClick()
+        ui.onNodeWithContentDescription("Настройки").performClick()
+        click("Кремовая бумага")
+        ui.onNodeWithText("Готово").performClick()
+        click("Продолжить")
+        ui.runOnIdle{check(studio().current!!.text=="새로운 글을 쓴다." && !studio().darkPaper)}
+    }
+    @Test fun coalScreens(){
+        ui.runOnIdle{studio().appearance(true)}
+        ui.onNodeWithText("Практика").performClick()
+        capture("coal-practice")
+        ui.onNodeWithText("Прогресс").performClick()
+        capture("coal-progress")
+        ui.runOnIdle{studio().start(Mode.ESSAY,0)}
+        capture("coal-essay")
+        ui.onNodeWithText("Текст").performClick()
+        ui.onNodeWithContentDescription("Ответ").performTextInput("스마트폰을 활용하면 모르는 단어를 바로 찾아볼 수 있다. 그러나 공부하는 동안 알림이 자주 울리면 집중력이 떨어질 수 있다.")
+        capture("coal-writing")
+    }
+    @Test fun evidenceGuards(){
+        val w=Work("q",Mode.ESSAY,first="공부를 한다.",text="공부를 한다.")
+        fun reject(j:org.json.JSONObject){
+            check(runCatching{checkedReview(j.toString(),w,w.text,null)}.exceptionOrNull() is CoachFailure)
+        }
+        reject(essayJson().put("scores",org.json.JSONArray("[12,10,24]")))
+        reject(essayJson().put("reasons",org.json.JSONArray(listOf("Ошибка","Ошибка","Ошибка"))))
+        val duplicate=essayJson()
+        duplicate.getJSONArray("notes").apply{put(getJSONObject(0))}
+        reject(duplicate)
+        val identical=essayJson()
+        identical.getJSONArray("notes").getJSONObject(0).put("correction",java.text.Normalizer.normalize(w.text,java.text.Normalizer.Form.NFD))
+        reject(identical)
+        check(checkedReview(essayJson().toString(),w,w.text,null).isNotBlank())
+    }
+    @Test fun disputedNote(){
+        val w=Work("claim",Mode.ESSAY,first="공부를 한다.",text="공부를 한다.",day=10,aiFirst=essayJson().toString().let{validatedReview(it,Work("x",Mode.ESSAY),"공부를 한다.",null)})
+        ui.runOnIdle{studio().save(w);studio().open(w.id)}
+        click("Не учитывать в плане")
+        ui.runOnIdle{
+            val saved=Studio(ui.activity.application).progress.all.single()
+            check(saved.ignores(0) && saved.firstReview()!!.notes.size==1 && saved.learningReview()!!.notes.isEmpty())
+            check(studio().coach.due.isEmpty() && studio().coach.focus==null)
+        }
+        click("Вернуть замечание")
+        ui.runOnIdle{check(studio().coach.due.single().skill==Skill.CLARITY)}
+    }
+    @Test fun compareScores(){
+        val w=Work("two",Mode.ESSAY,first="공부를 한다.",text="집에서 공부를 한다.",reviewedText="집에서 공부를 한다.",day=10)
+        val first=w.copy(aiFirst=validatedReview(essayJson().toString(),w,w.first!!,null))
+        val j=essayJson().put("scores",org.json.JSONArray("[7,6,12]")).put("changes",org.json.JSONArray(listOf("Уточнено место действия.")))
+        val revision=validatedReview(j.toString(),first,w.text,first.firstReview())
+        ui.runOnIdle{studio().save(first.copy(aiRevision=revision));studio().open(w.id)}
+        ui.onNodeWithText("Баллы до и после").performScrollTo()
+        ui.onNodeWithText("10 → 12 / 26").performScrollTo()
+        capture("scores13")
+    }
+    @Test fun repeatedPages(){
+        val text="대중교통을 이용하면 도로 위의 자동차 수를 줄일 수 있다."
+        val j=org.json.JSONObject(scanRaw(text,"ok"))
+        j.getJSONArray("pages").put(org.json.JSONObject().put("page",2).put("state","ok").put("text",text.replace(" ","")))
+        check(runCatching{parsePages(j.toString(),2)}.exceptionOrNull() is CoachFailure)
+        check(runCatching{parsePages(scanRaw("도□","ok"),1)}.exceptionOrNull() is CoachFailure)
+        check(parsePages(scanRaw("도□","unclear"),1).single()=="도□")
+    }
+    private fun fresh(){
+        ui.runOnIdle{
+            val app=ui.activity.application
+            app.getSharedPreferences("writing_v1",0).edit().clear().commit()
+            check(Studio(app).welcome)
+            studio().showWelcome()
+        }
+    }
+    @Test fun firstOfflineStart(){
+        fresh()
+        capture("welcome12")
+        ui.onNodeWithText("Давай начнём").performClick()
+        click("Уроки по порядку")
+        capture("choose-route")
+        ui.onNodeWithText("Дальше").performClick()
+        click("2")
+        capture("choose-goal")
+        ui.onNodeWithText("Сохранить план").performClick()
+        ui.runOnIdle{
+            val restored=Studio(ui.activity.application)
+            check(restored.training=="guided" && restored.goal==2)
+        }
+        click("Начать")
+        ui.onNodeWithText("Урок 01").assertExists()
+        ui.runOnIdle{
+            check(!Studio(ui.activity.application).welcome)
+            check(studio().busy==null && !studio().keyReady)
+        }
+    }
+    @Test fun introDiagnosis(){
+        fresh()
+        ui.onNodeWithText("Давай начнём").performClick()
+        click("30 дней")
+        ui.onNodeWithText("Дальше").performClick()
+        ui.onNodeWithText("Назад").performClick()
+        ui.onNodeWithText("30 дней").assertIsSelected()
+        ui.onNodeWithText("Дальше").performClick()
+        ui.onNodeWithText("Сохранить план").performClick()
+        ui.runOnIdle{check(studio().current==null && studio().training=="intensive")}
+        click("Начать")
+        click("Начать · 30 мин")
+        ui.runOnIdle{
+            val w=studio().current!!
+            check(w.timed && w.mode==Mode.ESSAY && w.index==diagnosticIndex && w.deadline>studio().now)
+        }
+    }
+    @Test fun upgradeAndPreferences(){
+        val vm=studio()
+        ui.runOnIdle{
+            vm.importText("학교에 간다.")
+            vm.back()
+            val app=ui.activity.application
+            app.getSharedPreferences("writing_v1",0).edit().remove("introduced").commit()
+            val migrated=Studio(app)
+            check(!migrated.welcome && migrated.progress.draft!!.text=="학교에 간다.")
+        }
+        ui.onNodeWithContentDescription("Настройки").performClick()
+        capture("settings12")
+        click("30 дней")
+        click("3")
+        ui.onNodeWithText("Готово").performClick()
+        ui.runOnIdle{
+            val restored=Studio(ui.activity.application)
+            check(restored.training=="intensive" && restored.goal==3 && restored.progress.draft!!.text=="학교에 간다.")
+        }
+    }
+    @Test @Config(qualifiers="ru-rRU-w320dp-h640dp-xhdpi") fun compactIntro(){
+        ui.runOnIdle{org.robolectric.RuntimeEnvironment.setFontScale(1.3f)}
+        try{
+            fresh()
+            ui.onNodeWithText("Пропустить").performClick()
+            ui.onNodeWithContentDescription("Настройки").performClick()
+            click("Как начать")
+            ui.onNodeWithText("Назад").performClick()
+            ui.onNodeWithText("Готово").performClick()
+            ui.onNodeWithText("План на сегодня").assertExists()
+        }finally{ui.runOnIdle{org.robolectric.RuntimeEnvironment.setFontScale(1f)}}
+    }
+    @Test fun removeKeyConfirmation(){
+        ui.runOnIdle{
+            val app=ui.activity.application
+            app.getSharedPreferences("gemini_vault",0).edit().putString("cipher","test-only").commit()
+            check(Studio(app).keyReady)
+        }
+        ui.runOnIdle{ui.activity.viewModelStore.clear()}
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithContentDescription("Настройки").performClick()
+        click("Gemini")
+        click("Удалить ключ")
+        ui.onNodeWithText("Отмена").performClick()
+        ui.runOnIdle{check(studio().keyReady)}
+        click("Удалить ключ")
+        ui.onNodeWithText("Удалить").performClick()
+        ui.runOnIdle{check(!Studio(ui.activity.application).keyReady)}
+    }
+    @Test @Config(qualifiers="ru-rRU-w320dp-h640dp-xhdpi") fun essayDesk(){
+        ui.runOnIdle{studio().start(Mode.ESSAY,1)}
+        capture("essayPrompt")
+        ui.onNodeWithText("План").performClick()
+        ui.onNodeWithContentDescription("Заметки к эссе").performTextInput("근거와 예시")
+        ui.onNodeWithText("К тексту").performClick()
+        ui.onNodeWithContentDescription("Ответ").performTextInput("대중교통을 이용한다.")
+        ui.onNodeWithText("Задание").performClick()
+        click(topics[1].tasks.first())
+        ui.onNodeWithContentDescription("Ответ").assertTextContains("대중교통을 이용한다.")
+        capture("essayWriting")
+        ui.onNodeWithContentDescription("Назад").performClick()
+        ui.runOnIdle{
+            val saved=Studio(ui.activity.application).progress.draft!!
+            check(saved.plan=="근거와 예시" && saved.text=="대중교통을 이용한다.")
+            studio().open(saved.id)
+        }
+        ui.onNodeWithText("К самопроверке").performClick()
+        ui.runOnIdle{check(studio().current!!.first=="대중교통을 이용한다.")}
+    }
+    @Test fun photoForTopic(){
+        ui.runOnIdle{studio().pickedTopic=2;studio().sheet=Sheet.TIMER}
+        click("Загрузить фото по этой теме")
+        ui.onNodeWithText("Листы по порядку").assertExists()
+        ui.runOnIdle{check(studio().current!!.index==2 && studio().current!!.first==null)}
+    }
+    @Test fun botanicalNavigation(){
+        ui.runOnIdle {studio().rename("Жасур")}
+        ui.onNodeWithText("Привет, Жасур").assertExists()
+        ui.onNodeWithText("Практика").performClick()
+        ui.onNodeWithText("Слова для эссе").assertExists()
+        ui.onNodeWithText("Прогресс").performClick()
+        ui.onNodeWithText("Мои ошибки").assertExists()
+        capture("new-progress")
+        click("Мои ошибки")
+        ui.onNodeWithText("Здесь появятся фрагменты проверенных работ.").assertExists()
+        ui.onNodeWithText("Сегодня").performClick()
+        ui.onNodeWithText("План на сегодня").assertExists()
+    }
     @Test fun finalExam() {
-        ui.onNodeWithText("Курс").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Уроки")
         click("12  Экзаменационная практика")
         click("96   Финальная проба №54")
         click("Запустить таймер")
@@ -41,6 +327,7 @@ class ScreenTest {
     @org.junit.Before fun startEmpty(){
         ui.runOnIdle {
             val model = androidx.lifecycle.ViewModelProvider(ui.activity)[Studio::class.java]
+            model.closeWelcome()
             model.flush()
             model.progress.all.forEach { model.discard(it) }
             model.daily(1)
@@ -66,7 +353,7 @@ class ScreenTest {
     private fun click(s:String){ui.onNodeWithText(s).performScrollTo().performClick()}
     @Test fun firstLesson() {
         capture("home")
-        ui.onNodeWithText("Открыть тетрадь").performScrollTo()
+        ui.onNodeWithText("План на сегодня").performScrollTo()
         capture("stats")
         click("Начать")
         ui.onNodeWithText("К письму").performClick()
@@ -82,19 +369,22 @@ class ScreenTest {
         ui.onNodeWithText("Сохранить работу").performClick()
         ui.onNodeWithText("Сохранено",substring=true).assertExists()
         click("На главную")
-        ui.onNodeWithText("На сегодня всё").assertExists()
+        ui.onNodeWithText("Цель выполнена").assertExists()
         capture("done")
-        ui.onNodeWithText("Тетрадь").performClick()
+        ui.onNodeWithText("Прогресс").performClick()
+        click("Тетрадь")
         ui.onNodeWithText("Завершено · 1").assertExists()
     }
     @Test fun goalsAndRoutes() {
         ui.onNodeWithContentDescription("Настройки").performClick()
         ui.onNode(hasText("2") and !hasContentDescription("работ:",substring=true)).performClick()
-        click("Готово")
+        ui.onNodeWithText("Готово").performClick()
         capture("peach")
-        ui.onNodeWithText("Курс").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Уроки")
         capture("course")
-        ui.onNodeWithText("Писать").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Написать текст")
         click("Городской транспорт")
         click("Начать эссе")
         ui.onNodeWithText("Эссе · 쓰기 54").assertExists()
@@ -103,9 +393,10 @@ class ScreenTest {
     @Test fun helpAndGoal() {
         ui.onNodeWithContentDescription("Настройки").performClick()
         ui.onNode(hasText("1") and !hasContentDescription("работ:",substring=true)).performClick()
-        click("Готово")
+        ui.onNodeWithText("Готово").performClick()
         capture("blue")
-        ui.onNodeWithText("Курс").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Уроки")
         click("06   Объясни причину")
         ui.onNodeWithText("К письму").performClick()
         click("Подсказка")
@@ -155,7 +446,8 @@ class ScreenTest {
         ui.onNodeWithContentDescription("Ответ").assertExists()
     }
     @Test fun orderRestore(){
-        ui.onNodeWithText("Курс").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Уроки")
         click("05   Оформление абзаца")
         val d=drills.getValue(4)
         click(d.parts[0])
@@ -181,7 +473,8 @@ class ScreenTest {
             ui.onNodeWithText("Проверить").performClick()
             ui.onNodeWithText("Верно!").assertExists()
             ui.onNodeWithContentDescription("Назад").performClick()
-            ui.onNodeWithText("Разминка").assertExists()
+            ui.onNodeWithText("Продолжить").assertExists()
+            ui.runOnIdle { check(studio().progress.draft?.index==index) }
         }
     }
     @Test fun versionTwoDraft(){
@@ -207,9 +500,10 @@ class ScreenTest {
     }
     @Test fun studioRoute(){
         ui.runOnIdle{androidx.lifecycle.ViewModelProvider(ui.activity)[Studio::class.java].track("adaptive")}
-        ui.onNodeWithText("Моя студия").assertExists()
+        ui.onNodeWithText("Hanjul54").assertExists()
         capture("studio")
-        click("Диагностическое эссе")
+        ui.onNodeWithText("Практика").performClick()
+        click("Пробное эссе · 30 минут")
         ui.onNodeWithText("Эссе · 쓰기 54").assertExists()
         ui.runOnIdle {
             val vm=androidx.lifecycle.ViewModelProvider(ui.activity)[Studio::class.java]
@@ -230,6 +524,28 @@ class ScreenTest {
             check(vm.coach.evidence[Skill.CLARITY]==1)
             val restored=Studio(ui.activity.application)
             check(restored.progress.all.any{it.aiFirst.isNotBlank()})
+        }
+    }
+    @Test fun personalRoute(){
+        ui.runOnIdle{
+            val vm=studio()
+            val t="공부를 한다."
+            vm.save(Work("source",Mode.ESSAY,text=t,first=t,day=vm.today-1,aiFirst=sampleFeedback()))
+            vm.tab=6
+        }
+        ui.onNodeWithText("Пора повторить на новой теме · шаг 1 из 4").assertExists()
+        capture("route11")
+        click("За 30 дней")
+        click("Все навыки · 8")
+        click("Как объяснить своё мнение")
+        ui.onNodeWithText("Встроенный урок").assertExists()
+        ui.runOnIdle{studio().sheet=null}
+        click("Открыть задание")
+        click("Повторить на новой теме")
+        ui.runOnIdle{
+            val w=studio().current!!
+            check(w.targetSkill=="CLARITY" && w.parent=="source" && w.mode==Mode.TARGET)
+            check(w.question.isNotBlank() && !w.assistance)
         }
     }
     @Test fun coachingSchedule(){
@@ -282,7 +598,8 @@ class ScreenTest {
         }
         click("Вернуть разбор в карту")
         ui.onNodeWithContentDescription("Назад").performClick()
-        ui.onAllNodesWithText("Ясность фраз")[1].performScrollTo().performClick()
+        ui.onNodeWithText("Прогресс").performClick()
+        click("Открыть задание")
         ui.onNodeWithText("Из твоей работы").assertExists()
         capture("skill5")
     }
@@ -299,6 +616,7 @@ class ScreenTest {
             check(coaching(list,d).stages[Skill.CLARITY]==i+1)
         }
         check(coaching(list,35).due.isEmpty())
+        check(coaching(list,35).focus==null)
         check(coaching(list.dropLast(1)+list.last().copy(targetQuestion="주제0"),35).stages[Skill.CLARITY]==3)
         check(coaching(list.dropLast(1)+list.last().copy(hints=1),35).stages[Skill.CLARITY]==3)
     }
@@ -319,7 +637,8 @@ class ScreenTest {
         check(validatedReview(j.toString(),w,w.first!!,f).isNotBlank())
     }
     @Test fun studyWord(){
-        ui.onNodeWithText("Лексика").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Слова для эссе")
         ui.waitUntil(10000){ui.onAllNodesWithText("Начать практику").fetchSemanticsNodes().isNotEmpty()}
         capture("words6")
         ui.onNodeWithText("Начать практику").performClick()
@@ -359,6 +678,49 @@ class ScreenTest {
         check(parseUsage(j,source).isEmpty())
         check(!wordHistory(listOf(w.copy(aiFirst=""))).uses.values.single().verified)
     }
+    @Test fun independentTransfer(){
+        val ko="스트레스를 해소하다"
+        val phrase=bank.first{it.ko==ko}
+        val j=essayJson().put("format",5)
+        val original="스트레스를 해결한다."
+        j.getJSONArray("notes").getJSONObject(0).put("skill","WORDS").put("correction","스트레스를 해소한다.")
+            .put("quote",original).put("explanation","Когда речь о снятии стресса, естественнее глагол 해소하다.")
+        j.getJSONArray("coverage").getJSONObject(0).put("quote",original)
+        val origin=Work("origin",Mode.ESSAY,text=original,first=original,aiFirst=j.toString(),day=1,time=10)
+        val text="학생들은 운동을 통해 스트레스를 해소한다."
+        val later=Work("later",Mode.ESSAY,index=1,text=text,first=text,day=2,time=20)
+        fun match(w:Work)=wordHistory(listOf(origin,w)).transfers[ko]
+        check(match(later)?.verified==false)
+        listOf(later.copy(time=9),later.copy(index=0),later.copy(hints=1),later.copy(day=null),
+            later.copy(excluded=true),later.copy(first="운동을 한다.")).forEach{check(match(it)==null)}
+        check(wordHistory(listOf(origin.copy(ignoredNotes=1),later)).transfers.isEmpty())
+        check(wordHistory(listOf(origin,later,origin.copy(id="again",time=30))).transfers.isEmpty())
+        val second=essayJson().put("format",5)
+        second.getJSONArray("notes").getJSONObject(0).put("quote",text).put("skill","LOGIC")
+        second.getJSONArray("coverage").getJSONObject(0).put("quote",text)
+        second.put("uses",org.json.JSONArray().put(org.json.JSONObject().put("ko",ko).put("quote",text)))
+        check(match(later.copy(aiFirst=second.toString()))?.verified==true)
+        ui.runOnIdle{
+            val vm=studio()
+            vm.save(origin);vm.save(later);vm.tab=4;vm.words.open(phrase)
+        }
+        ui.waitUntil(10000){ui.onAllNodesWithText("После ошибки").fetchSemanticsNodes().isNotEmpty()}
+        ui.onNodeWithText("Открыть эссе").performScrollTo()
+        capture("words14")
+        click("Открыть эссе")
+        ui.runOnIdle{check(studio().current?.id=="later")}
+    }
+    @Test fun variedRecall(){
+        val v=bank.first()
+        check((0..2).map{phraseTask(v,it).question}.distinct().size==3)
+        ui.runOnIdle{
+            val vm=studio()
+            vm.writePhrase(v)
+            val id=vm.current!!.id
+            vm.back();vm.writePhrase(v)
+            check(vm.current!!.id==id)
+        }
+    }
     @Test fun clozeRecall(){
         ui.runOnIdle{
             val vm=androidx.lifecycle.ViewModelProvider(ui.activity)[Studio::class.java]
@@ -379,9 +741,9 @@ class ScreenTest {
     }
     private fun studio()=androidx.lifecycle.ViewModelProvider(ui.activity)[Studio::class.java]
     @Test fun intensiveSeven(){
-        ui.runOnIdle{studio().track("intensive")}
+        ui.runOnIdle{studio().track("intensive");studio().tab=5}
         ui.onNodeWithText("День 1 из 30").assertExists()
-        ui.onNodeWithText("Диагностическое эссе").assertDoesNotExist()
+        ui.onNodeWithText("Пробное эссе · 30 минут").assertDoesNotExist()
         capture("intensive7")
         click("Начать · 30 мин")
         ui.runOnIdle{
@@ -395,9 +757,16 @@ class ScreenTest {
         }
         ui.onNodeWithText("День 2 из 30").assertExists()
         click("Все дни")
-        ui.onNodeWithContentDescription("День 30").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("День 30, только просмотр").performScrollTo().performClick()
         ui.onNodeWithText("세대 간 소통").assertExists()
-        click("Начать · 30 мин")
+        capture("preview-day")
+        ui.onNodeWithText("Начать · 30 мин").assertDoesNotExist()
+        click("К текущему дню · 2")
+        ui.onNodeWithText("День 2 из 30").assertExists()
+        ui.runOnIdle{check(studio().current==null)}
+    }
+    @Test fun finalDayReview(){
+        ui.runOnIdle{month.last().start(studio())}
         ui.onNodeWithText("Разобрать приём").assertDoesNotExist()
         ui.runOnIdle {
             val vm=studio()
@@ -462,7 +831,7 @@ class ScreenTest {
         val last="학생과 어른은 경험을 나눌 수 있다."
         ui.runOnIdle{
             val vm=studio()
-            vm.track("intensive")
+            vm.track("intensive");vm.tab=5
             month.last().start(vm)
             vm.edit(last)
             vm.back()
@@ -523,7 +892,8 @@ class ScreenTest {
         return page
     }
     @Test fun paperPhotoFlow(){
-        ui.onNodeWithText("Писать").performClick()
+        ui.onNodeWithText("Практика").performClick()
+        click("Написать текст")
         click("Рукописное эссе")
         capture("task8")
         ui.onNodeWithText("К снимкам").performClick()

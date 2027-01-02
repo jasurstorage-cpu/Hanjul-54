@@ -1,7 +1,6 @@
 package studio.hanjul.writing
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.TextButton
@@ -70,6 +69,7 @@ class MonthProgress(p:Progress){
     fun work(i:Int)=works[month[i].key]?.maxByOrNull{it.time}
     val done=month.indices.filter{work(it)?.submitted==true}.toSet()
     val next=month.indices.firstOrNull{it !in done}
+    fun previewOnly(i:Int)=i!=next && work(i)==null
     val drafts=month.indices.filter{work(it)?.submitted==false}.sortedByDescending{work(it)?.time}
 
 }
@@ -89,35 +89,39 @@ class MonthProgress(p:Progress){
     Gap(9)
     Row(horizontalArrangement=Arrangement.spacedBy(2.dp)){
         month.indices.forEach{n->Box(Modifier.weight(1f).height(5.dp).background(when(n){
-            in state.done->c.accent
+            in state.done->c.gold
             selected->c.ink
             else->c.hair
         }))}
     }
     if(expanded){
-        Gap(12);Label("Выбери день. Пропуски не сдвигают план.",14,color=c.dim)
+        Gap(12);Label("Посмотри любой день. Выполняй задания по порядку.",14,color=c.dim)
         for(row in 0..5)Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
             for(col in 0..4){
                 val n=row*5+col
                 val done=n in state.done
                 Box(Modifier.weight(1f).heightIn(min=48.dp).padding(vertical=2.dp).clip(RoundedCornerShape(12.dp))
                     .background(if(n==selected)c.accent else if(done)c.soft else c.paper)
-                    .semantics{contentDescription="День "+(n+1)+if(done)", выполнено" else ""}
-                    .clickable{selected=n;expanded=false},contentAlignment=Alignment.Center){
-                    Label((n+1).toString()+if(done)" ✓" else "",15,true,color=if(n==selected)androidx.compose.ui.graphics.Color.White else c.ink)
+                    .semantics{contentDescription="День "+(n+1)+when{done->", выполнено";state.previewOnly(n)->", только просмотр";else->""}}
+                    .paperClick{selected=n;expanded=false},contentAlignment=Alignment.Center){
+                    Label((n+1).toString()+if(done)" ✓" else "",15,true,color=if(n==selected)c.onAccent else c.ink)
                 }
             }
         }
     }
     Gap(14)
-    Paper{
+    Paper(Modifier.paperEnter(selected, initial=false)){
         Label(task.type+"   /   "+if(task.timer>0)"Таймер "+task.timer+" мин" else "Без таймера",14,true,color=c.accent)
         Gap(5);Label(task.title,23,true)
         Gap(7);Label(task.goal,16)
-        Gap(12);Label("После письма",14,true,color=c.accent)
+        Gap(12);SectionTag("После письма")
         Gap(4);Label(task.edit,15,color=c.dim)
         Gap(12)
-        Action(when{
+        if(state.previewOnly(selected)){
+            Label("Пока можно только посмотреть. Задания открываются по порядку.",15,true,color=c.accent)
+            Gap(10)
+            Action("К текущему дню · ${state.next!!+1}"){selected=state.next!!;expanded=false}
+        }else Action(when{
             work?.submitted==true->"Открыть работу"
             work!=null->"Продолжить работу"
             task.timer>0->"Начать · "+task.timer+" мин"

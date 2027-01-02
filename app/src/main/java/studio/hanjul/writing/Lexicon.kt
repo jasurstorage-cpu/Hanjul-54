@@ -61,7 +61,7 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
     LaunchedEffect(filter,group,query){list.scrollToItem(0)}
     Gap(6)
     Row(verticalAlignment=Alignment.CenterVertically){
-        Label("Лексика",29,true,Modifier.weight(1f))
+        Label("Слова для эссе",28,true,Modifier.weight(1f))
         Box{
             TextButton({pick=true}){Label(group,14,true,Modifier.widthIn(max=155.dp),c.accent,2);Glyph("next",15)}
             DropdownMenu(pick,{pick=false}){
@@ -77,7 +77,7 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
         views.forEach{title->ChipLine(title,filter==title){store.filter=title}}
     }
     Gap(8)
-    LazyColumn(Modifier.fillMaxSize(),state=list,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=24.dp)){
+    LazyColumn(Modifier.fillMaxSize().paperEnter(filter to group),state=list,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=24.dp)){
         if(filter=="Все" && query.isBlank() && group=="Все темы"){
             item(key="session",contentType="session"){
                 Paper{
@@ -99,8 +99,12 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
             }
         }
         if(filter=="Из ошибок" && group=="Все темы" && query.isBlank()){
+            if(h.errors.isNotEmpty())item(key="transfer",contentType="summary"){
+                Label("На новой теме · ${h.transfers.size} из ${h.errors.size}",18,true)
+                Label("Учитываем первую версию эссе без подсказок после последней ошибки. Подтверждено Gemini · ${h.transfers.values.count{it.verified}}",14,color=c.dim)
+            }
             itemsIndexed(h.corrections,key={i,a->"fix"+a.first.id+"-"+i},contentType={_,_->"fix"}){_,pair->
-                Paper(Modifier.clickable{vm.open(pair.first.id)}){
+                Paper(Modifier.paperClick{vm.open(pair.first.id)}){
                     Label("Из разбора · открыть работу",13,true,color=c.accent)
                     Label(pair.second.quote,16);Label(pair.second.correction,17,true);Label(pair.second.explanation,14,color=c.dim)
                 }
@@ -119,8 +123,8 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
         items(shown,key={it.ko},contentType={"phrase"}){v->
             val r=records[v.ko]
             val test=r!=null && r.due<=today
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.paper)
-                .clickable{store.open(v,test || filter=="Стиль")}.padding(14.dp)){
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(c.page).border(1.dp,c.hair,RoundedCornerShape(17.dp))
+                .paperClick{store.open(v,test || filter=="Стиль")}.padding(14.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Label(if(test)"Пора вспомнить" else v.group,13,true,Modifier.weight(1f),c.accent)
                     if(v.ko in fav)Label("★ ",15,true,color=c.accent)
@@ -131,6 +135,11 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
                 if(!test && filter!="Стиль")Label(v.ko,19,true)
                 else if(filter=="Стиль")Label(v.simple,18,true)
                 Label(v.ru,15,color=c.dim)
+                if(filter=="Из ошибок")Label(when(h.transfers[v.ko]?.verified){
+                    true->"Уместно по оценке Gemini"
+                    false->"Найдено в новом эссе"
+                    null->"Попробуй на другой теме"
+                },13,true,color=c.gold)
             }
         }
     }
@@ -155,7 +164,7 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
         Label(v.group,15,true,Modifier.weight(1f),c.dim)
         TextButton({store.star(v.ko)}){Label(if(starred)"★ В избранном" else "☆ Сохранить",14,true,color=c.accent)}
     }
-    Column(Modifier.weight(1f).verticalScroll(scroll)){
+    Column(Modifier.weight(1f).paperEnter(phase).verticalScroll(scroll)){
         Gap(10);Label(when(phase){0->"Знакомство";1->"По памяти";2->"Точно";else->"Сверь написание"},14,true,color=c.accent)
         Gap(6);Label(v.ru,24,true)
         Gap(15)
@@ -181,10 +190,12 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
                 Label(if(cloze)"Ожидалось · "+v.written else "Для этой карточки нужен именно изученный оборот. Другой вариант может быть допустим.",14,color=c.dim);Gap(10)
             }
             Paper{
-                Label(v.ko,23,true,color=c.accent)
+                Box(Modifier.fillMaxWidth().heightIn(min=112.dp),contentAlignment=Alignment.Center){
+                    Label(v.ko,26,true,color=c.ink)
+                }
                 if(v.simple.isNotEmpty()){Gap(6);Label("Близко по смыслу · "+v.simple,15)}
                 Gap(12);DividerLine();Gap(12)
-                Label(v.example,18)
+                Label(v.example,LocalWritingSize.current)
                 if(v.group!="Мои исправления"){Gap(8);Label("В письменной форме · "+v.written,14,true,color=c.dim)}
             }
             if(record!=null){Gap(10);Label("Следующая проверка · "+dayName(record.due)+"   ·   "+record.stage+"/4",14,true,color=c.accent)}
@@ -192,8 +203,20 @@ private val views=listOf("Все","Повторить","Из ошибок","Из
                 Heading("Из твоей работы");Label(error.second.quote,17)
                 Gap(4);Label(error.second.explanation,15)
                 TextButton({vm.open(error.first.id)}){Label("Открыть разбор",15,true)}
-            }
-            if(usage!=null){
+                Paper{
+                    Label("После ошибки",19,true,serif=true)
+                    Gap(6)
+                    val evidence=h.transfers[v.ko]
+                    if(evidence==null){
+                        Label("Выбери другую тему. Напиши эссе без подсказок и используй оборот, только если он подходит по смыслу.",15)
+                        TextButton({vm.tab=2}){Label("Выбрать тему эссе",15,true,color=c.accent)}
+                    }else{
+                        Label(if(evidence.verified)"Gemini подтвердил уместность" else "Совпадение по форме · уместность не проверена",14,true,color=c.gold)
+                        Gap(8);Label(evidence.text,17)
+                        TextButton({vm.open(evidence.work.id)}){Label("Открыть эссе",15,true)}
+                    }
+                }
+            }else if(usage!=null){
                 Heading(if(usage.verified)"Уместно по оценке AI" else "Совпадение в эссе")
                 Label(usage.text,17);TextButton({vm.open(usage.work.id)}){Label("Открыть эссе",15,true)}
             }

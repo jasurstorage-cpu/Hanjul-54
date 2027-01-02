@@ -1,5 +1,5 @@
 <resources>
-    <color name="launch">#FFE7CF</color>
+    <color name="launch">#F4EEE5</color>
     <style name="Theme.Hanjul" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/launch</item>
         <item name="android:windowLightStatusBar">true</item>

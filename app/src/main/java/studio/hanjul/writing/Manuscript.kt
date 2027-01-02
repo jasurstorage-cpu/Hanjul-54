@@ -54,6 +54,7 @@ fun transcriptionShape(count:Int):JSONObject {
 fun parsePages(raw:String,count:Int):List<String>{
     val a=JSONObject(raw).getJSONArray("pages")
     require(count in 1..MAX_PAGES && a.length()==count)
+    val seen=mutableSetOf<String>()
     return List(count){i->
         val page=a.getJSONObject(i)
         require(page.get("page")==i+1)
@@ -62,7 +63,11 @@ fun parsePages(raw:String,count:Int):List<String>{
         val text=(page.get("text") as String).replace("\r\n","\n")
         require(text.length<=3500 && text.none{it<' ' && it!='\n' && it!='\t'})
         if(status=="retake" || !hasKorean(text))throw CoachFailure("Лист "+(i+1)+" не удалось прочитать. Пересними его при ровном свете или введи текст вручную.")
-        require(status!="unclear" || '□' in text)
+        if((status=="unclear")!=('□' in text) || '�' in text)
+            throw CoachFailure("Лист ${i+1} содержит неоднозначные отметки. Повтори распознавание или введи текст вручную.")
+        val signature=text.filterNot{it.isWhitespace()}
+        if(signature.length>=24 && !seen.add(signature))
+            throw CoachFailure("Текст листа ${i+1} повторяет предыдущий лист. Проверь порядок фото или введи текст вручную.")
         text
     }
 }

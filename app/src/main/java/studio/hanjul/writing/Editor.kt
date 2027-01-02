@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -21,7 +22,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
 
 
-@Composable private fun Input(w:Work,vm:Studio,plan:Boolean=false) {
+@Composable private fun Input(w:Work,vm:Studio,plan:Boolean=false,requester:FocusRequester?=null) {
     val initial=if(plan) w.plan else w.text
     var value by remember(w.id,plan,w.reviewing) {
         mutableStateOf(TextFieldValue(initial,TextRange(initial.length)))
@@ -31,9 +32,9 @@ import androidx.compose.ui.unit.*
     BasicTextField(value=value,onValueChange={
         if(it.text!=value.text) vm.edit(it.text,plan)
         value=it
-    },textStyle=TextStyle(color=c.ink,fontSize=if(plan)16.sp else 20.sp,lineHeight=if(plan)25.sp else 32.sp),
-        modifier=Modifier.fillMaxWidth().semantics {contentDescription=title}
-            .clip(RoundedCornerShape(17.dp)).background(c.paper)
+    },textStyle=TextStyle(color=c.ink,fontSize=if(plan)16.sp else vm.writingSize.sp,lineHeight=if(plan)25.sp else (vm.writingSize+12).sp),
+        modifier=Modifier.fillMaxWidth().then(if(requester==null)Modifier else Modifier.focusRequester(requester)).semantics {contentDescription=title}
+            .clip(RoundedCornerShape(17.dp)).background(c.page)
             .border(1.dp,c.hair,RoundedCornerShape(17.dp))
             .heightIn(min=if(plan)100.dp else if(w.mode==Mode.ESSAY || w.mode==Mode.COURSE && w.index>=80)250.dp else 164.dp)
             .padding(16.dp),
@@ -59,6 +60,12 @@ import androidx.compose.ui.unit.*
     val exam=course && (w.index%8==7 || w.index>=88)
     val large=course && l.min>0
     val scroll=rememberScrollState()
+    val reviewed=remember(w.aiFirst,w.first){w.firstReview()}
+    val hasRevision=w.aiRevision.isNotEmpty() && w.reviewedText==w.text
+    val count=remember(w.text){lengthOf(w.text)}
+    val inputFocus=remember{androidx.compose.ui.focus.FocusRequester()}
+    var details by remember(w.id,w.reviewing){mutableStateOf(false)}
+    LaunchedEffect(w.aiFirst,w.aiRevision){if(w.reviewing && w.aiFirst.isNotBlank()){focus.clearFocus();scroll.scrollTo(0)}}
     LaunchedEffect(w.reviewing,w.submitted) {
         focus.clearFocus()
         scroll.scrollTo(0)
@@ -66,12 +73,17 @@ import androidx.compose.ui.unit.*
     Column(Modifier.widthIn(max=640.dp).fillMaxSize().padding(horizontal=16.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             IconButton(vm::back,Modifier.semantics { contentDescription="Назад" }) {Glyph("back")}
-            Label(when {w.submitted -> "Моя работа";w.reviewing -> "Самопроверка";essay -> "Эссе · 쓰기 54"
+            Label(when {w.submitted -> "Моя работа";w.reviewing -> if(reviewed!=null)"Разбор ответа" else "Самопроверка";essay -> "Эссе · 쓰기 54"
                 w.mode==Mode.COURSE -> "Урок "+num(w.index);else -> "Практика"},18,true,Modifier.weight(1f))
             if(w.deadline>0) ExamClock(vm,w.deadline)
             IconButton({vm.sheet=Sheet.REMOVE},Modifier.semantics { contentDescription="Удалить" }){Glyph("delete",19)}
         }
-        Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal=4.dp)) {
+        if(w.essayTask() && !w.reviewing && !w.submitted){
+            EssayDesk(vm,w)
+            return@Column
+        }
+        if(course && !w.submitted)LessonStep(if(w.reviewing)3 else 2)
+        Column(Modifier.weight(1f).paperEnter(w.reviewing to w.submitted).verticalScroll(scroll).padding(horizontal=4.dp)) {
             Gap(8)
             if(course) {
                 Label("Глава "+(w.index/8+1)+" · "+chapters[w.index/8],14,true,color=c.dim)
@@ -83,25 +95,22 @@ import androidx.compose.ui.unit.*
                 Gap(12)
                 if(exam) Label("Самостоятельная работа · без подсказок",14,true,color=c.accent)
                 else Paper {
-                    Label("Как выполнить",14,true,color=c.accent)
+                    SectionTag("Как выполнить")
                     Gap(5); Label(l.theory,16);TechniqueCard(vm,w)
                 }
                 Gap(6)
                 Label("Задание",15,true,color=c.accent)
             }
             Gap()
-            if(w.mode!=Mode.FREE) {
+            if(w.reviewing && reviewed!=null)TextButton({details=!details}){Label(if(details)"Скрыть задание" else "Показать задание",15,true)}
+            if(w.mode!=Mode.FREE && (!w.reviewing || reviewed==null || details)) {
                 Label(w.question,19,true)
                 Gap(8)
                 if(essay) {
                     w.essayTopic.tasks.forEachIndexed {i,v->Label("${i+1}.  "+v,16);Gap(6)}
                     Label("Ответь на все три вопроса своими словами. Ориентир · 600–700 знаков.",14,color=c.dim)
                     Gap(10)
-                    if(!w.reviewing && !w.submitted){
-                        var show by remember { mutableStateOf(w.plan.isNotEmpty()) }
-                        TextButton({show=!show}){Label(if(show)"Скрыть план" else "+ Набросать план",16,true)}
-                        if(show) Input(w,vm,true)
-                    }else if(w.plan.isNotBlank()) { Label("План · "+w.plan,14,color=c.dim) }
+                    if(w.plan.isNotBlank()) { Label("План · "+w.plan,14,color=c.dim) }
                 } else if(w.mode==Mode.TARGET) {
                     Label(w.targetCue,16,color=c.dim)
                 } else if(w.mode==Mode.REPEAT) {
@@ -128,6 +137,7 @@ import androidx.compose.ui.unit.*
                 Completed(vm,w)
             }else {
                 if(w.reviewing) {
+                    if(reviewed==null || details){
                     if(w.timed) {Label("Текст на момент сдачи зафиксирован. Изменения сохранятся отдельно.",15,true);Gap()}
                     Paper {
                         Label("Первая версия",14,true,color=c.accent)
@@ -154,7 +164,7 @@ import androidx.compose.ui.unit.*
                             Gap(8)
                         }
                         var shown by remember { mutableStateOf(w.hints==4) }
-                        if(shown) Paper {
+                        if(shown) Paper(Modifier.paperEnter(shown)) {
                             Label(if(large)"Пример фрагмента" else "Один из вариантов",14,true,color=c.accent);Gap(6);Label(l.example,17)
                         } else TextButton({ shown=true;vm.save(w.copy(hints=4)) }) {Label("Сравнить с примером",16,true)}
                     }
@@ -172,20 +182,22 @@ import androidx.compose.ui.unit.*
                         }
                     }
                     if(lab!=null)LabReview(w,lab)
+                    }
                     AiReview(vm,w)
+                    if(reviewed!=null && !hasRevision)TextButton({inputFocus.requestFocus()}){Label("Исправить фрагмент",16,true)}
                     Gap(12)
-                    Label("Твоя правка",17,true);Gap(3)
+                    Label("Твоя правка",20,true,serif=true);Gap(3)
                     Label("Исправь, если нужно, или оставь исходный текст.",14,color=c.dim);Gap(10)
                 }
-                Input(w,vm)
+                Input(w,vm,requester=inputFocus)
                 Gap(7)
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Label(if(large) "${lengthOf(w.text)} / ${l.max}" else if(essay) "${lengthOf(w.text)} / 700 знаков" else "Знаков · "+lengthOf(w.text),13,color=c.dim)
+                    Label(if(large) "${count} / ${l.max}" else if(essay) "${count} / 700 знаков" else "Знаков · "+count,13,color=c.dim)
                     Spacer(Modifier.weight(1f))
-                    Label("Автосохранение",13,color=c.dim)
+                    Label("Автосохранение",13,color=c.gold)
                 }
-                if(large && lengthOf(w.text) !in l.min..l.max) {
-                    Label(if(lengthOf(w.text)<l.min) "До минимума ещё "+(l.min-lengthOf(w.text))+" зн." else "Сократи на "+(lengthOf(w.text)-l.max)+" зн.",14,true)
+                if(large && count !in l.min..l.max) {
+                    Label(if(count<l.min) "До минимума ещё "+(l.min-count)+" зн." else "Сократи на "+(count-l.max)+" зн.",14,true)
                 }
                 if(course && !exam && !w.reviewing) {
                     TextButton({focus.clearFocus();vm.save(w.copy(hints=w.hints.coerceAtLeast(1)));vm.sheet=Sheet.HINT}){
@@ -198,7 +210,7 @@ import androidx.compose.ui.unit.*
         }
         if(!w.submitted) {
             Gap(7)
-            Action(if(w.reviewing)"Сохранить работу" else if(w.timed)"Сдать эссе" else "К самопроверке",hasKorean(w.text) && (!large || !w.reviewing || lengthOf(w.text) in l.min..l.max)) {
+            Action(if(w.reviewing && hasRevision)"Завершить урок" else if(w.reviewing)"Сохранить работу" else if(w.timed)"Сдать эссе" else "К самопроверке",hasKorean(w.text) && (!large || !w.reviewing || count in l.min..l.max)) {
                 focus.clearFocus()
                 if(w.reviewing) vm.finish() else vm.review()
             }
@@ -211,6 +223,27 @@ import androidx.compose.ui.unit.*
     val ctx=LocalContext.current
     val p=vm.progress
     val first=w.first
+    if(w.essayTask() && !w.assistance && !w.excluded){
+        val matches by produceState<List<Pair<Phrase,Evidence>>>(emptyList(),p,w.id){
+            value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+                val history=wordHistory(p.all.filter{it.time<=w.time})
+                (history.extra+bank).mapNotNull{v->
+                    history.transfers[v.ko]?.takeIf{it.work.id==w.id}?.let{v to it}
+                }
+            }
+        }
+        if(matches.isNotEmpty()){
+            Paper{
+                Label("Из прошлых ошибок",17,true)
+                matches.forEach{(v,e)->
+                    Tile("pen",v.ko,if(e.verified)"Уместно по оценке Gemini" else "Совпадение по форме"){
+                        vm.back();vm.tab=4;vm.words.open(v)
+                    }
+                }
+            }
+            Gap(12)
+        }
+    }
     if(first!=null && (first!=w.text || w.timed)){
         Paper {
             Label(if(w.timed)"На момент сдачи" else "До правки",14,true,color=paint.accent)

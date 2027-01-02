@@ -10,18 +10,18 @@ private val paragraphs=listOf(
     ModelParagraph("Позиция → возражение","온라인 수업은 장소의 제약을 줄여 준다는 장점이 있다. 그러나 학생이 모르는 내용을 바로 질문하기 어려울 수도 있다. 따라서 온라인 수업을 확대할 때에는 학생과 교사가 실시간으로 소통할 수 있는 환경을 마련해야 한다.","Первое предложение называет пользу. 그러나 признаёт ограничение. 따라서 предлагает меру, которая отвечает на это ограничение.","재택근무의 장단점을 고려할 때 어떤 제도가 필요한가?","Напиши три связанные фразы: польза, ограничение, решение.")
 )
 @Composable fun Workshop(vm:Studio) {
-    Label("Мастерская",28,true);Gap(7)
+    Label("Короткие упражнения",28,true);Gap(7)
     Label("От короткой мысли к абзацу. Каждый шаг сохраняется.",15,color=paint.dim)
     Gap(12);Action("Расширь фразу"){vm.recommendLab(Skill.CLARITY)}
     Gap(8);Action("Собери аргумент",secondary=true){vm.recommendLab(Skill.LOGIC)}
     Gap(18);Label("Разбери образец, затем используй его структуру на другой теме.",15,color=paint.dim)
     var selected by remember{mutableIntStateOf(0)}
     paragraphs.forEachIndexed{i,p->
-        TextButton({selected=i}){Label(p.title,16,selected==i,color=paint.accent)}
+        ChipLine(p.title,selected==i){selected=i};Gap(5)
     }
     val p=paragraphs[selected]
     Paper {
-        Label(p.text,19);Gap(10);Label(p.analysis,15)
+        Label(p.text,LocalWritingSize.current);Gap(14);DividerLine();Gap(14);Label(p.analysis,15,color=paint.dim)
         Gap(12);Action("Написать без образца"){vm.addTarget(Target(p.title,p.question,p.cue,Skill.LOGIC))}
     }
     Gap(12);Action("Открыть лексику",secondary=true){vm.sheet=null;vm.words.current=null;vm.tab=4}
